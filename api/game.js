@@ -150,18 +150,27 @@ export default async function handler(req, res) {
     try {
         if (action === "join") {
             if (!playerName || typeof playerName !== "string") {
-                return res.status(400).json({ error: "Missing playerName" });
+                return res.status(200).json({ error: "กรุณากรอกชื่อเล่น" });
             }
 
-            const snapshot = await get(roomRef);
+            const safeRoomId = roomId.trim().replace(/[.#$[\]/]/g, "_");
+            const safePlayerName = playerName.trim().replace(/[.#$[\]/]/g, "_");
+
+            if (!safeRoomId || !safePlayerName) {
+                return res.status(200).json({ error: "รหัสห้องหรือชื่อเล่นไม่ถูกต้อง" });
+            }
+
+            const targetRoomPath = `csfiles_rooms/${safeRoomId}`;
+            const targetRoomRef = ref(db, targetRoomPath);
+            const snapshot = await get(targetRoomRef);
             const data = snapshot.val();
 
             if (!data) {
                 const newToken = createToken();
                 const initialRoom = {
                     status: "lobby",
-                    host: playerName,
-                    forensic: playerName,
+                    host: safePlayerName,
+                    forensic: safePlayerName,
                     murderer: "",
                     weapon: "",
                     clue: "",
@@ -172,11 +181,11 @@ export default async function handler(req, res) {
                     forensicChangesLeft: 2,
                     caseModifier: pickRandomItem(CASE_MODIFIERS),
                     selections: { ...EMPTY_SELECTIONS },
-                    caseLogs: [`เปิดห้องสืบสวน ${roomId} โดย ${playerName}`],
-                    scores: { [playerName]: 0 },
+                    caseLogs: [`เปิดห้องสืบสวน ${safeRoomId} โดย ${safePlayerName}`],
+                    scores: { [safePlayerName]: 0 },
                     players: {
-                        [playerName]: {
-                            name: playerName,
+                        [safePlayerName]: {
+                            name: safePlayerName,
                             token: newToken,
                             status: "waiting",
                             role: "",
@@ -186,23 +195,31 @@ export default async function handler(req, res) {
                         }
                     }
                 };
-                await set(roomRef, initialRoom);
-                return res.status(200).json({ success: true, playerToken: newToken, reconnected: false });
+                await set(targetRoomRef, initialRoom);
+                return res.status(200).json({
+                    success: true,
+                    playerToken: newToken,
+                    reconnected: false,
+                    normalizedRoomId: safeRoomId,
+                    normalizedPlayerName: safePlayerName
+                });
             }
 
             const existingPlayers = data.players || {};
-            const currentPlayer = existingPlayers[playerName];
+            const currentPlayer = existingPlayers[safePlayerName];
 
             if (currentPlayer && currentPlayer.token) {
                 if (playerToken && playerToken === currentPlayer.token) {
                     const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
-                    logs.push(`🔄 ${playerName} เชื่อมต่อกลับเข้าห้องสืบสวนอีกครั้ง`);
-                    await update(roomRef, { caseLogs: logs.slice(-25) });
+                    logs.push(`🔄 ${safePlayerName} เชื่อมต่อกลับเข้าห้องสืบสวนอีกครั้ง`);
+                    await update(targetRoomRef, { caseLogs: logs.slice(-25) });
                     return res.status(200).json({
                         success: true,
                         playerToken: currentPlayer.token,
                         reconnected: true,
-                        gameStatus: data.status
+                        gameStatus: data.status,
+                        normalizedRoomId: safeRoomId,
+                        normalizedPlayerName: safePlayerName
                     });
                 }
                 return res.status(200).json({ error: "ชื่อนี้ถูกใช้งานในห้องนี้แล้ว กรุณาใช้ชื่ออื่น" });
@@ -210,20 +227,26 @@ export default async function handler(req, res) {
 
             const assignedToken = createToken();
             const existingScores = data.scores || {};
-            const currentScore = typeof existingScores[playerName] === "number" ? existingScores[playerName] : 0;
+            const currentScore = typeof existingScores[safePlayerName] === "number" ? existingScores[safePlayerName] : 0;
 
-            await update(ref(db, `${roomPath}/scores`), { [playerName]: currentScore });
-            await update(ref(db, `${roomPath}/players/${playerName}`), {
-                name: playerName,
+            await update(ref(db, `${targetRoomPath}/scores`), { [safePlayerName]: currentScore });
+            await update(ref(db, `${targetRoomPath}/players/${safePlayerName}`), {
+                name: safePlayerName,
                 token: assignedToken,
                 status: data.status === "lobby" ? "waiting" : "playing",
-                role: "",
-                weapons: [],
-                clues: [],
-                hasAccused: false
+                role: currentPlayer?.role || "",
+                weapons: currentPlayer?.weapons || [],
+                clues: currentPlayer?.clues || [],
+                hasAccused: Boolean(currentPlayer?.hasAccused)
             });
 
-            return res.status(200).json({ success: true, playerToken: assignedToken, reconnected: false });
+            return res.status(200).json({
+                success: true,
+                playerToken: assignedToken,
+                reconnected: Boolean(currentPlayer),
+                normalizedRoomId: safeRoomId,
+                normalizedPlayerName: safePlayerName
+            });
         }
 
         if (action === "getRoom") {
