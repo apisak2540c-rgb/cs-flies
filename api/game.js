@@ -124,6 +124,7 @@ export default async function handler(req, res) {
         weapon,
         clue,
         decoyClue,
+        decoyOwner,
         tileId,
         option,
         targetPlayer,
@@ -165,6 +166,7 @@ export default async function handler(req, res) {
                     weapon: "",
                     clue: "",
                     decoyClue: "",
+                    decoyOwner: "",
                     winner: "",
                     round: 1,
                     forensicChangesLeft: 2,
@@ -191,7 +193,6 @@ export default async function handler(req, res) {
             const existingPlayers = data.players || {};
             const currentPlayer = existingPlayers[playerName];
 
-            // หากมีชื่อนี้ในห้องอยู่แล้วและมี token อยู่ ให้ตรวจว่า token ตรงกันหรือไม่
             if (currentPlayer && currentPlayer.token) {
                 if (playerToken && playerToken === currentPlayer.token) {
                     return res.status(200).json({ success: true, playerToken: currentPlayer.token });
@@ -230,7 +231,6 @@ export default async function handler(req, res) {
                 data.status === "ended" ||
                 (authenticated && (requesterRole === "murderer" || requesterRole === "forensic" || data.forensic === playerName));
 
-            // ซ่อน token ของผู้เล่นอื่นเมื่อส่งกลับไปที่ client
             const sanitizedPlayers = {};
             Object.keys(rawPlayers).forEach(p => {
                 const info = rawPlayers[p] || {};
@@ -259,7 +259,8 @@ export default async function handler(req, res) {
                 murderer: canSeeSecret ? data.murderer : "",
                 weapon: canSeeSecret ? data.weapon : "",
                 clue: canSeeSecret ? data.clue : "",
-                decoyClue: canSeeSecret ? (data.decoyClue || "") : ""
+                decoyClue: canSeeSecret ? (data.decoyClue || "") : "",
+                decoyOwner: canSeeSecret ? (data.decoyOwner || "") : ""
             });
         }
 
@@ -320,6 +321,7 @@ export default async function handler(req, res) {
                 weapon: "",
                 clue: "",
                 decoyClue: "",
+                decoyOwner: "",
                 winner: "",
                 round: 1,
                 forensicChangesLeft: 2,
@@ -350,9 +352,18 @@ export default async function handler(req, res) {
                 return res.status(200).json({ error: "กรุณาเลือกอาวุธและหลักฐานจริงให้ถูกต้อง" });
             }
 
-            const validDecoy = !decoyClue || CLUES_POOL.includes(decoyClue);
-            if (!validDecoy) {
-                return res.status(200).json({ error: "หลักฐานลวงไม่ถูกต้อง" });
+            let savedDecoyClue = "";
+            let savedDecoyOwner = "";
+            if (decoyClue) {
+                if (!decoyOwner || decoyOwner === data.murderer || decoyOwner === data.forensic) {
+                    return res.status(200).json({ error: "หลักฐานลวงต้องเลือกจากการ์ดในมือผู้เล่นอื่น" });
+                }
+                const ownerPlayer = data.players?.[decoyOwner];
+                if (!ownerPlayer || !(ownerPlayer.clues || []).includes(decoyClue)) {
+                    return res.status(200).json({ error: "ไม่พบหลักฐานลวงนี้ในมือของผู้เล่นที่เลือก" });
+                }
+                savedDecoyClue = decoyClue;
+                savedDecoyOwner = decoyOwner;
             }
 
             const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
@@ -361,7 +372,8 @@ export default async function handler(req, res) {
             await update(roomRef, {
                 weapon,
                 clue,
-                decoyClue: decoyClue || "",
+                decoyClue: savedDecoyClue,
+                decoyOwner: savedDecoyOwner,
                 status: "playing",
                 caseLogs: logs.slice(-25)
             });
@@ -487,7 +499,28 @@ export default async function handler(req, res) {
                     caseLogs: logs.slice(-25)
                 });
             } else {
-                const decoyNote = data.decoyClue && accusedClue === data.decoyClue ? " (ติดกับดักหลักฐานลวง!)" : "";
+                const hitDecoyTrap = Boolean(
+                    data.decoyClue &&
+                    accusedClue === data.decoyClue &&
+                    (!data.decoyOwner || targetPlayer === data.decoyOwner)
+                );
+
+                let currentSelections = { ...EMPTY_SELECTIONS, ...(data.selections || {}) };
+                let decoyNote = "";
+
+                if (hitDecoyTrap) {
+                    scores[data.murderer] = (typeof scores[data.murderer] === "number" ? scores[data.murderer] : 0) + 1;
+                    const activeTileKeys = Object.keys(currentSelections).filter(k => Boolean(currentSelections[k]));
+                    if (activeTileKeys.length > 0) {
+                        const clearedKey = pickRandomItem(activeTileKeys);
+                        const clearedVal = currentSelections[clearedKey];
+                        currentSelections[clearedKey] = "";
+                        decoyNote = ` 🪤 ติดกับดักหลักฐานลวง! ฆาตกรได้ +1 แต้ม และคำใบ้ "${clearedVal}" ถูกล้างออก`;
+                    } else {
+                        decoyNote = " 🪤 ติดกับดักหลักฐานลวง! ฆาตกรได้ +1 แต้ม";
+                    }
+                }
+
                 logs.push(`❌ ${playerName} จับกุม ${targetPlayer} ด้วย "${accusedWeapon}" + "${accusedClue}" ไม่สำเร็จ${decoyNote}`);
 
                 const trueInvestigators = Object.keys(players).filter(
@@ -509,11 +542,14 @@ export default async function handler(req, res) {
                     await update(roomRef, {
                         status: "ended",
                         winner: "murderer",
+                        selections: currentSelections,
                         scores,
                         caseLogs: logs.slice(-25)
                     });
                 } else {
                     await update(roomRef, {
+                        selections: currentSelections,
+                        scores,
                         caseLogs: logs.slice(-25)
                     });
                 }
@@ -562,6 +598,7 @@ export default async function handler(req, res) {
                 weapon: "",
                 clue: "",
                 decoyClue: "",
+                decoyOwner: "",
                 winner: "",
                 round: 1,
                 forensicChangesLeft: 2,
