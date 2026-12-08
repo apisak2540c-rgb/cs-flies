@@ -145,11 +145,22 @@ export default async function handler(req, res) {
 
     try {
         if (action === "cleanupOldRooms") {
+            if (!roomId || typeof roomId !== "string" || !isValidPlayerToken(players, playerName, playerToken)) {
+                return res.status(200).json({ error: "ไม่ได้รับอนุญาตให้ล้างห้องเก่า" });
+            }
+
+            const hostName = currentRoom.host || Object.keys(players || {})[0];
+            if (playerName !== hostName) {
+                return res.status(200).json({ error: "เฉพาะหัวหน้าห้องเท่านั้นที่ล้างห้องเก่าได้" });
+            }
+
+            const minAgeMs = 30 * 60 * 1000; // ขั้นต่ำ 30 นาที
             const parsedMinutes = Number(maxAgeMinutes);
-            const maxAgeMs =
+            const requestedMs =
                 Number.isFinite(parsedMinutes) && parsedMinutes > 0
                     ? parsedMinutes * 60 * 1000
                     : DEFAULT_MAX_AGE_MS;
+            const maxAgeMs = Math.max(requestedMs, minAgeMs);
 
             const roomsRef = ref(db, "csfiles_rooms");
             const roomsSnap = await get(roomsRef);
@@ -158,6 +169,7 @@ export default async function handler(req, res) {
             const removedRooms = [];
 
             for (const [rId, rData] of Object.entries(roomsData)) {
+                if (rId === safeRoomId) continue; // ไม่ลบห้องปัจจุบันที่กำลังใช้งาน
                 const lastActive = typeof rData?.updatedAt === "number" ? rData.updatedAt : 0;
                 if (!lastActive || now - lastActive > maxAgeMs) {
                     await set(ref(db, `csfiles_rooms/${rId}`), null);
