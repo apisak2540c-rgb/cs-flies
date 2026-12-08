@@ -161,7 +161,7 @@
                 const res = await fetch(BACKEND_URL, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'getRoom', roomId })
+                    body: JSON.stringify({ action: 'getRoom', roomId, playerName: myName })
                 });
                 const data = await res.json();
                 if (!data || data.status === "none") return;
