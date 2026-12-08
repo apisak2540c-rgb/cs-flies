@@ -112,6 +112,9 @@
         <input type="text" id="room-input" placeholder="รหัสห้อง (เช่น 555)" maxlength="10">
         <input type="text" id="name-input" placeholder="ชื่อเล่นของคุณ" maxlength="15">
         <button id="join-btn">เข้าร่วมทีมสืบสวน</button>
+        <button id="reconnect-btn" type="button" style="background-color: #2980b9; display: none;">
+            🔄 เชื่อมต่อใหม่เข้าห้องเดิมทันที
+        </button>
     </div>
 
     <div class="card" id="lobby-screen" style="display: none;">
@@ -158,4 +161,243 @@
         <div id="role-container"></div>
         <div id="secret-reveal" class="alert-box" style="display: none;"></div>
         <div id="case-modifier-box" class="modifier-box"></div>
-        <div id="game-status-text"
+        <div id="game-status-text" class="status-bar"></div>
+
+        <div class="section-header">
+            <h3>📌 กระดานชันสูตรและบันทึกคดี</h3>
+            <div class="tooltip-wrap" data-tooltip>
+                <button type="button" class="tooltip-btn" aria-label="วิธีใช้กระดานชันสูตร">?</button>
+                <div class="tooltip-box">
+                    <strong>กระดานชันสูตร:</strong>
+                    <ul>
+                        <li>นักพิสูจน์หลักฐานคลิกเลือกคำใบ้ได้ทั้ง 4 หมวด แต่เมื่อเปลี่ยนคำใบ้เดิมจะใช้ <b>โควตาเปลี่ยนคำใบ้</b></li>
+                        <li>กดปุ่ม <b>ถัดไปรอบสืบสวนถัดไป</b> เพื่อเพิ่มโควตาเปลี่ยนคำใบ้ +1</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+        <div id="forensic-display-board" class="forensic-board"></div>
+
+        <div class="section-header">
+            <h3>👥 หลักฐานทั้งหมดบนโต๊ะสืบสวน</h3>
+            <div class="tooltip-wrap" data-tooltip>
+                <button type="button" class="tooltip-btn" aria-label="วิธีจับกุมคนร้าย">?</button>
+                <div class="tooltip-box">
+                    <strong>การยื่นตราจับกุม:</strong>
+                    <ul>
+                        <li>นักสืบแต่ละคนใช้สิทธิ์จับกุมได้ <b>1 ครั้งต่อเกม</b></li>
+                        <li>ต้องระบุให้ถูกครบทั้ง <b>ผู้เล่น + อาวุธ + หลักฐาน</b> จึงจะชนะคดี</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+        <div class="players-board" id="game-players-grid"></div>
+
+        <div class="info-grid">
+            <div class="info-panel">
+                <h4>📜 บันทึกเหตุการณ์คดี (Case Log)</h4>
+                <div id="case-logs-list"></div>
+            </div>
+            <div class="info-panel">
+                <h4>🏆 คะแนนสะสม (Scoreboard)</h4>
+                <div id="game-scoreboard-list"></div>
+            </div>
+        </div>
+
+        <div class="action-row">
+            <button id="next-round-btn" style="background-color: #2980b9; display: none;">⏭️ ถัดไปรอบสืบสวนถัดไป</button>
+            <button id="reset-btn" style="background-color: #7f8c8d;">รีเซ็ตเริ่มคดีใหม่</button>
+        </div>
+    </div>
+
+    <script>
+        const BACKEND_URL = "https://cs-flies.vercel.app/game/api";
+        const SESSION_STORAGE_KEY = "csfiles_active_session_v1";
+
+        let roomId = "";
+        let myName = "";
+        let myToken = "";
+        let syncTimer = null;
+        let lastMurdererSetupSignature = "";
+        let latestPlayersSnapshot = {};
+
+        const forensicTiles = [
+            {
+                id: "location",
+                title: "สถานที่เกิดเหตุ",
+                options: [
+                    "บ้านพัก", "โรงแรม", "ผับ/บาร์", "ที่ทำงาน", "ที่สาธารณะ",
+                    "ยานพาหนะ", "ห้องใต้ดิน/โกดัง", "โรงพยาบาล", "สถานศึกษา", "ร้านอาหาร/คาเฟ่",
+                    "สวนสาธารณะ", "สถานที่ร้าง/ริมน้ำ"
+                ]
+            },
+            {
+                id: "cause",
+                title: "สาเหตุการตาย",
+                options: [
+                    "ขาดอากาศ", "เสียเลือดมาก", "สารพิษ/ยาเกินขนาด", "บาดแผลถูกกระแทก", "อวัยวะล้มเหลว",
+                    "ไฟไหม้/ความร้อนสูง", "จมน้ำ", "ถูกแทง/เฉือน", "ไฟฟ้าช็อต", "ตกจากที่สูง",
+                    "การวางยาซ้ำ", "อาการช็อกเฉียบพลัน"
+                ]
+            },
+            {
+                id: "body",
+                title: "สภาพของศพ",
+                options: [
+                    "เสื้อผ้าเรียบร้อย", "บิดเบี้ยวผิดธรรมชาติ", "นิ่งสงบเหมือนหลับ", "อุณหภูมิผิดปกติ", "มีร่องรอยการดิ้นรน",
+                    "ขาดชิ้นส่วน/ไม่สมบูรณ์", "ใบหน้าตื่นตระหนก", "ท่าทางผิดปกติ", "เปียกชื้น/มีคราบเปื้อน", "ถูกซ่อนอำพราง",
+                    "มีร่องรอยการต่อสู้", "อยู่ในตำแหน่งไม่คุ้นตา"
+                ]
+            },
+            {
+                id: "motive",
+                title: "แรงจูงใจ",
+                options: [
+                    "มรดก/เงินทอง", "ความแค้นชำระสะสาง", "ชู้สาว/ความรัก", "ป้องกันตัว", "ปิดปากพยาน",
+                    "ธุรกิจ/ผลประโยชน์", "ความอิจฉาริษยา", "อำนาจ/ชื่อเสียง", "เกิดอุบัติเหตุ/พลาดพลั้ง", "คำสั่ง/การว่าจ้าง",
+                    "การข่มขู่/แบล็กเมล์", "หนี้สินผูกพัน"
+                ]
+            }
+        ];
+
+        function escapeHTML(str) {
+            if (!str) return "";
+            return String(str).replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[m]));
+        }
+
+        function showNotice(msg) {
+            const banner = document.getElementById("notice-banner");
+            banner.textContent = msg;
+            banner.style.display = "block";
+        }
+
+        function clearNotice() {
+            const banner = document.getElementById("notice-banner");
+            banner.textContent = "";
+            banner.style.display = "none";
+        }
+
+        function isUserInteractingWithForm() {
+            const active = document.activeElement;
+            if (!active) return false;
+            return active.tagName === "SELECT" || active.tagName === "INPUT";
+        }
+
+        function saveSession(rId, pName, pToken) {
+            if (!rId || !pName || !pToken) return;
+            localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+                roomId: rId,
+                playerName: pName,
+                playerToken: pToken,
+                savedAt: Date.now()
+            }));
+            sessionStorage.setItem(`csfiles_token_${rId}_${pName}`, pToken);
+        }
+
+        function loadSavedSession() {
+            try {
+                const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (!parsed.roomId || !parsed.playerName || !parsed.playerToken) return null;
+                if (Date.now() - (parsed.savedAt || 0) > 6 * 60 * 60 * 1000) return null;
+                return parsed;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function updateReconnectButtonVisibility() {
+            const btn = document.getElementById("reconnect-btn");
+            const saved = loadSavedSession();
+            if (saved && !roomId) {
+                btn.textContent = `🔄 เชื่อมต่อใหม่เข้าห้อง ${saved.roomId} (ชื่อ: ${saved.playerName})`;
+                btn.style.display = "block";
+            } else {
+                btn.style.display = "none";
+            }
+        }
+
+        document.querySelectorAll("[data-tooltip] .tooltip-btn").forEach(btn => {
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                const wrap = btn.closest("[data-tooltip]");
+                const isOpen = wrap.classList.contains("open");
+                document.querySelectorAll("[data-tooltip]").forEach(el => el.classList.remove("open"));
+                if (!isOpen) wrap.classList.add("open");
+            });
+        });
+
+        document.addEventListener("click", () => {
+            document.querySelectorAll("[data-tooltip]").forEach(el => el.classList.remove("open"));
+        });
+
+        document.getElementById("murderer-decoy-owner-select").addEventListener("change", (e) => {
+            populateDecoyClueOptions(e.target.value, "");
+        });
+
+        function populateDecoyClueOptions(ownerName, selectedClue = "") {
+            const dClueSelect = document.getElementById("murderer-decoy-clue-select");
+            dClueSelect.innerHTML = "";
+            if (!ownerName || !latestPlayersSnapshot[ownerName]) {
+                dClueSelect.add(new Option("-- เลือกเจ้าของหลักฐานลวงก่อน --", ""));
+                return;
+            }
+            const clues = latestPlayersSnapshot[ownerName].clues || [];
+            dClueSelect.add(new Option("-- ไม่เลือกหลักฐานลวง --", ""));
+            clues.forEach(c => {
+                const opt = new Option(c, c);
+                if (c === selectedClue) opt.selected = true;
+                dClueSelect.add(opt);
+            });
+        }
+
+        document.getElementById("join-btn").addEventListener("click", () => callBackend("join"));
+        document.getElementById("reconnect-btn").addEventListener("click", async () => {
+            const saved = loadSavedSession();
+            if (!saved) return;
+            document.getElementById("room-input").value = saved.roomId;
+            document.getElementById("name-input").value = saved.playerName;
+            await performJoin(saved.roomId, saved.playerName, saved.playerToken, true);
+        });
+        document.getElementById("start-btn").addEventListener("click", () => callBackend("startGame"));
+        document.getElementById("next-round-btn").addEventListener("click", () => callBackend("nextRound"));
+        document.getElementById("reset-btn").addEventListener("click", () => callBackend("resetGame"));
+
+        document.getElementById("confirm-crime-btn").addEventListener("click", () => {
+            const w = document.getElementById("murderer-weapon-select").value;
+            const c = document.getElementById("murderer-clue-select").value;
+            const dOwner = document.getElementById("murderer-decoy-owner-select").value;
+            const dClue = document.getElementById("murderer-decoy-clue-select").value;
+            if (!w || !c) return showNotice("กรุณาเลือกอาวุธและหลักฐานจริงให้ครบ");
+            if (dOwner && !dClue) return showNotice("กรุณาเลือกหลักฐานในมือของผู้เล่นที่เลือก หรือเลือก 'ไม่เลือกหลักฐานลวง'");
+            callBackend("selectCrime", {
+                weapon: w,
+                clue: c,
+                decoyOwner: dClue ? dOwner : "",
+                decoyClue: dClue || ""
+            });
+        });
+
+        async function performJoin(targetRoom, targetName, existingToken, isReconnect = false) {
+            clearNotice();
+            const tokenToSend = existingToken || sessionStorage.getItem(`csfiles_token_${targetRoom}_${targetName}`) || "";
+
+            try {
+                const res = await fetch(BACKEND_URL, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        action: "join",
+                        roomId: targetRoom,
+                        playerName: targetName,
+                        playerToken: tokenToSend
+                    })
+                });
+                const result = await res.json().catch(() => null);
+                if (!result || result.error) {
+                    if (!isReconnect) {
+                        showNotice(result?.error || "เกิดข้อผิดพลาดในการเชื่อมต่อกับเซิร์ฟเวอร์");
+                    }
