@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getDatabase, ref, set, get, update } from "firebase/database";
 
@@ -12,7 +13,7 @@ const firebaseConfig = {
 };
 
 const WEAPONS_POOL = [
-   "มีดปลอกผลไม้", "ยาพิษ", "ปืนพก", "เชือกผ้า", "ค้อนเหล็ก",
+    "มีดปลอกผลไม้", "ยาพิษ", "ปืนพก", "เชือกผ้า", "ค้อนเหล็ก",
     "ไม้หน้าสาม", "สายไฟ", "หมอนหนุน", "อิฐบล็อก", "ขวานจาม",
     "มีดทำครัว", "กรรไกรโลหะ", "ท่อเหล็ก", "เข็มฉีดยา", "ประแจ",
     "แก้วแตก", "ไม้กอล์ฟ", "สายรัดพลาสติก", "สารเคมีกัดกร่อน", "ไม้เบสบอล",
@@ -66,6 +67,16 @@ function pickRandomItem(list) {
     return list[Math.floor(Math.random() * list.length)];
 }
 
+function createToken() {
+    return crypto.randomBytes(16).toString("hex");
+}
+
+function isValidPlayerToken(players, playerName, playerToken) {
+    if (!players || !playerName || !playerToken) return false;
+    const target = players[playerName];
+    return Boolean(target && target.token && target.token === playerToken);
+}
+
 export default async function handler(req, res) {
     const allowedOrigins = [
         "https://apisak2540c-rgb.github.io",
@@ -76,8 +87,6 @@ export default async function handler(req, res) {
     const origin = req.headers.origin;
     if (origin && allowedOrigins.includes(origin)) {
         res.setHeader("Access-Control-Allow-Origin", origin);
-    } else {
-        res.setHeader("Access-Control-Allow-Origin", "*");
     }
 
     res.setHeader("Access-Control-Allow-Credentials", "true");
@@ -90,6 +99,10 @@ export default async function handler(req, res) {
 
     if (req.method === "OPTIONS") {
         return res.status(200).end();
+    }
+
+    if (origin && !allowedOrigins.includes(origin)) {
+        return res.status(403).json({ error: "Origin not allowed" });
     }
 
     let bodyData = req.body;
@@ -107,6 +120,7 @@ export default async function handler(req, res) {
         action,
         roomId,
         playerName,
+        playerToken,
         weapon,
         clue,
         decoyClue,
@@ -142,8 +156,10 @@ export default async function handler(req, res) {
             const data = snapshot.val();
 
             if (!data) {
+                const newToken = createToken();
                 const initialRoom = {
                     status: "lobby",
+                    host: playerName,
                     forensic: playerName,
                     murderer: "",
                     weapon: "",
@@ -159,6 +175,7 @@ export default async function handler(req, res) {
                     players: {
                         [playerName]: {
                             name: playerName,
+                            token: newToken,
                             status: "waiting",
                             role: "",
                             weapons: [],
@@ -168,23 +185,36 @@ export default async function handler(req, res) {
                     }
                 };
                 await set(roomRef, initialRoom);
-            } else {
-                const existingScores = data.scores || {};
-                const currentScore = typeof existingScores[playerName] === "number" ? existingScores[playerName] : 0;
-                const existingPlayers = data.players || {};
-                const currentPlayer = existingPlayers[playerName] || {};
-
-                await update(ref(db, `${roomPath}/scores`), { [playerName]: currentScore });
-                await update(ref(db, `${roomPath}/players/${playerName}`), {
-                    name: playerName,
-                    status: currentPlayer.status || "waiting",
-                    role: currentPlayer.role || "",
-                    weapons: currentPlayer.weapons || [],
-                    clues: currentPlayer.clues || [],
-                    hasAccused: Boolean(currentPlayer.hasAccused)
-                });
+                return res.status(200).json({ success: true, playerToken: newToken });
             }
-            return res.status(200).json({ success: true });
+
+            const existingPlayers = data.players || {};
+            const currentPlayer = existingPlayers[playerName];
+
+            // หากมีชื่อนี้ในห้องอยู่แล้วและมี token อยู่ ให้ตรวจว่า token ตรงกันหรือไม่
+            if (currentPlayer && currentPlayer.token) {
+                if (playerToken && playerToken === currentPlayer.token) {
+                    return res.status(200).json({ success: true, playerToken: currentPlayer.token });
+                }
+                return res.status(200).json({ error: "ชื่อนี้ถูกใช้งานในห้องนี้แล้ว กรุณาใช้ชื่ออื่น" });
+            }
+
+            const assignedToken = createToken();
+            const existingScores = data.scores || {};
+            const currentScore = typeof existingScores[playerName] === "number" ? existingScores[playerName] : 0;
+
+            await update(ref(db, `${roomPath}/scores`), { [playerName]: currentScore });
+            await update(ref(db, `${roomPath}/players/${playerName}`), {
+                name: playerName,
+                token: assignedToken,
+                status: "waiting",
+                role: "",
+                weapons: [],
+                clues: [],
+                hasAccused: false
+            });
+
+            return res.status(200).json({ success: true, playerToken: assignedToken });
         }
 
         if (action === "getRoom") {
@@ -192,23 +222,40 @@ export default async function handler(req, res) {
             const data = snapshot.val();
             if (!data) return res.status(200).json({ status: "none" });
 
-            const players = data.players || {};
-            const requesterRole = playerName && players[playerName] ? players[playerName].role : "";
+            const rawPlayers = data.players || {};
+            const authenticated = isValidPlayerToken(rawPlayers, playerName, playerToken);
+            const requesterRole = authenticated ? rawPlayers[playerName].role : "";
+
             const canSeeSecret =
                 data.status === "ended" ||
-                requesterRole === "murderer" ||
-                requesterRole === "forensic" ||
-                data.forensic === playerName;
+                (authenticated && (requesterRole === "murderer" || requesterRole === "forensic" || data.forensic === playerName));
+
+            // ซ่อน token ของผู้เล่นอื่นเมื่อส่งกลับไปที่ client
+            const sanitizedPlayers = {};
+            Object.keys(rawPlayers).forEach(p => {
+                const info = rawPlayers[p] || {};
+                sanitizedPlayers[p] = {
+                    name: info.name || p,
+                    status: info.status || "waiting",
+                    role: authenticated ? (info.role || "") : "",
+                    weapons: info.weapons || [],
+                    clues: info.clues || [],
+                    hasAccused: Boolean(info.hasAccused)
+                };
+            });
 
             return res.status(200).json({
-                ...data,
+                status: data.status,
+                host: data.host || Object.keys(rawPlayers)[0] || "",
+                forensic: data.forensic || "",
+                winner: data.winner || "",
                 round: data.round || 1,
                 forensicChangesLeft: typeof data.forensicChangesLeft === "number" ? data.forensicChangesLeft : 2,
                 caseModifier: data.caseModifier || CASE_MODIFIERS[0],
                 selections: { ...EMPTY_SELECTIONS, ...(data.selections || {}) },
                 caseLogs: Array.isArray(data.caseLogs) ? data.caseLogs : [],
                 scores: data.scores || {},
-                players,
+                players: sanitizedPlayers,
                 murderer: canSeeSecret ? data.murderer : "",
                 weapon: canSeeSecret ? data.weapon : "",
                 clue: canSeeSecret ? data.clue : "",
@@ -221,6 +268,15 @@ export default async function handler(req, res) {
             const data = snapshot.val();
             if (!data || !data.players) {
                 return res.status(200).json({ error: "Room not found" });
+            }
+
+            if (!isValidPlayerToken(data.players, playerName, playerToken)) {
+                return res.status(200).json({ error: "ไม่ได้รับอนุญาตให้เริ่มเกม" });
+            }
+
+            const hostName = data.host || Object.keys(data.players)[0];
+            if (playerName !== hostName) {
+                return res.status(200).json({ error: "เฉพาะหัวหน้าห้องเท่านั้นที่เริ่มเกมได้" });
             }
 
             const playerNames = Object.keys(data.players);
@@ -244,6 +300,7 @@ export default async function handler(req, res) {
                 const isMurderer = p === murdererName;
                 playersUpdate[p] = {
                     name: p,
+                    token: data.players[p].token,
                     status: "playing",
                     role: isMurderer ? "murderer" : (isForensic ? "forensic" : "investigator"),
                     weapons: isForensic ? [] : getRandomItems(WEAPONS_POOL, 4),
@@ -257,6 +314,7 @@ export default async function handler(req, res) {
 
             await update(roomRef, {
                 status: "murderer_select",
+                host: hostName,
                 forensic: forensicName,
                 murderer: murdererName,
                 weapon: "",
@@ -281,8 +339,8 @@ export default async function handler(req, res) {
             if (!data || data.status !== "murderer_select") {
                 return res.status(200).json({ error: "Invalid game phase" });
             }
-            if (playerName !== data.murderer) {
-                return res.status(200).json({ error: "Only the murderer can select the crime" });
+            if (!isValidPlayerToken(data.players, playerName, playerToken) || playerName !== data.murderer) {
+                return res.status(200).json({ error: "เฉพาะฆาตกรเท่านั้นที่เลือกแผนคดีได้" });
             }
 
             const murdererCards = data.players?.[playerName] || {};
@@ -317,8 +375,8 @@ export default async function handler(req, res) {
             if (!data || data.status !== "playing") {
                 return res.status(200).json({ error: "Game is not in playing state" });
             }
-            if (playerName !== data.forensic) {
-                return res.status(200).json({ error: "Only the forensic scientist can select tiles" });
+            if (!isValidPlayerToken(data.players, playerName, playerToken) || playerName !== data.forensic) {
+                return res.status(200).json({ error: "เฉพาะนักพิสูจน์หลักฐานเท่านั้นที่เลือกคำใบ้ได้" });
             }
             if (!Object.prototype.hasOwnProperty.call(EMPTY_SELECTIONS, tileId)) {
                 return res.status(200).json({ error: "Invalid tileId" });
@@ -335,7 +393,6 @@ export default async function handler(req, res) {
             let changesLeft = typeof data.forensicChangesLeft === "number" ? data.forensicChangesLeft : 2;
             const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
 
-            // หากช่องนั้นมีตัวเลือกอยู่แล้ว นับเป็นการ "เปลี่ยนคำใบ้"
             if (previousOption !== "") {
                 if (changesLeft <= 0) {
                     return res.status(200).json({ error: "โควตาการเปลี่ยนคำใบ้ของนักพิสูจน์หลักฐานหมดแล้ว" });
@@ -363,7 +420,7 @@ export default async function handler(req, res) {
             if (!data || data.status !== "playing") {
                 return res.status(200).json({ error: "Game is not in playing state" });
             }
-            if (playerName !== data.forensic) {
+            if (!isValidPlayerToken(data.players, playerName, playerToken) || playerName !== data.forensic) {
                 return res.status(200).json({ error: "เฉพาะนักพิสูจน์หลักฐานเท่านั้นที่เลื่อนรอบได้" });
             }
 
@@ -387,14 +444,14 @@ export default async function handler(req, res) {
             if (!data || data.status !== "playing") {
                 return res.status(200).json({ error: "Game is not in playing state" });
             }
+            if (!isValidPlayerToken(data.players, playerName, playerToken)) {
+                return res.status(200).json({ error: "ไม่สามารถยืนยันตัวตนผู้ยื่นจับกุมได้" });
+            }
 
             const players = data.players || {};
             const accuser = players[playerName];
-            if (!accuser) {
-                return res.status(200).json({ error: "Player not found" });
-            }
             if (playerName === data.forensic) {
-                return res.status(200).json({ error: "Forensic scientist cannot accuse" });
+                return res.status(200).json({ error: "นักพิสูจน์หลักฐานไม่สามารถยื่นตราจับกุมได้" });
             }
             if (accuser.hasAccused) {
                 return res.status(200).json({ error: "คุณใช้สิทธิ์จับกุมไปแล้ว" });
@@ -472,12 +529,22 @@ export default async function handler(req, res) {
                 return res.status(200).json({ success: true });
             }
 
+            if (!isValidPlayerToken(data.players, playerName, playerToken)) {
+                return res.status(200).json({ error: "ไม่ได้รับอนุญาตให้รีเซ็ตเกม" });
+            }
+
+            const hostName = data.host || Object.keys(data.players || {})[0];
+            if (playerName !== hostName) {
+                return res.status(200).json({ error: "เฉพาะหัวหน้าห้องเท่านั้นที่รีเซ็ตเริ่มคดีใหม่ได้" });
+            }
+
             const resetPlayers = {};
             const scores = { ...(data.scores || {}) };
             Object.keys(data.players || {}).forEach(p => {
                 if (typeof scores[p] !== "number") scores[p] = 0;
                 resetPlayers[p] = {
                     name: p,
+                    token: data.players[p].token,
                     status: "waiting",
                     role: "",
                     weapons: [],
