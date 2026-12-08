@@ -54,6 +54,8 @@ const EMPTY_SELECTIONS = {
     motive: ""
 };
 
+const DEFAULT_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+
 function getRandomItems(pool, count) {
     const copy = [...pool];
     for (let i = copy.length - 1; i > 0; i--) {
@@ -129,12 +131,9 @@ export default async function handler(req, res) {
         option,
         targetPlayer,
         accusedWeapon,
-        accusedClue
+        accusedClue,
+        maxAgeMinutes
     } = bodyData;
-
-    if (!roomId || typeof roomId !== "string") {
-        return res.status(400).json({ error: "Missing roomId" });
-    }
 
     let db;
     try {
@@ -144,25 +143,59 @@ export default async function handler(req, res) {
         return res.status(500).json({ error: "Database Connection Error: " + err.message });
     }
 
-    const roomPath = `csfiles_rooms/${roomId}`;
-    const roomRef = ref(db, roomPath);
-
     try {
+        if (action === "cleanupOldRooms") {
+            const parsedMinutes = Number(maxAgeMinutes);
+            const maxAgeMs =
+                Number.isFinite(parsedMinutes) && parsedMinutes > 0
+                    ? parsedMinutes * 60 * 1000
+                    : DEFAULT_MAX_AGE_MS;
+
+            const roomsRef = ref(db, "csfiles_rooms");
+            const roomsSnap = await get(roomsRef);
+            const roomsData = roomsSnap.val() || {};
+            const now = Date.now();
+            const removedRooms = [];
+
+            for (const [rId, rData] of Object.entries(roomsData)) {
+                const lastActive = typeof rData?.updatedAt === "number" ? rData.updatedAt : 0;
+                if (!lastActive || now - lastActive > maxAgeMs) {
+                    await set(ref(db, `csfiles_rooms/${rId}`), null);
+                    removedRooms.push(rId);
+                }
+            }
+
+            return res.status(200).json({
+                success: true,
+                removedCount: removedRooms.length,
+                removedRooms
+            });
+        }
+
+        if (!roomId || typeof roomId !== "string") {
+            return res.status(400).json({ error: "Missing roomId" });
+        }
+
+        const safeRoomId = roomId.trim().replace(/[.#$[\]/]/g, "_");
+        if (!safeRoomId) {
+            return res.status(200).json({ error: "รหัสห้องไม่ถูกต้อง" });
+        }
+
+        const roomPath = `csfiles_rooms/${safeRoomId}`;
+        const roomRef = ref(db, roomPath);
+
         if (action === "join") {
             if (!playerName || typeof playerName !== "string") {
                 return res.status(200).json({ error: "กรุณากรอกชื่อเล่น" });
             }
 
-            const safeRoomId = roomId.trim().replace(/[.#$[\]/]/g, "_");
             const safePlayerName = playerName.trim().replace(/[.#$[\]/]/g, "_");
-
-            if (!safeRoomId || !safePlayerName) {
-                return res.status(200).json({ error: "รหัสห้องหรือชื่อเล่นไม่ถูกต้อง" });
+            if (!safePlayerName) {
+                return res.status(200).json({ error: "ชื่อเล่นไม่ถูกต้อง" });
             }
 
-            const targetRoomPath = `csfiles_rooms/${safeRoomId}`;
-            const targetRoomRef = ref(db, targetRoomPath);
-            const snapshot = await get(targetRoomRef);
+            const now = Date.now();
+            const snapshot = await get(roomRef);
             const data = snapshot.val();
 
             if (!data) {
@@ -183,6 +216,7 @@ export default async function handler(req, res) {
                     selections: { ...EMPTY_SELECTIONS },
                     caseLogs: [`เปิดห้องสืบสวน ${safeRoomId} โดย ${safePlayerName}`],
                     scores: { [safePlayerName]: 0 },
+                    updatedAt: now,
                     players: {
                         [safePlayerName]: {
                             name: safePlayerName,
@@ -195,7 +229,7 @@ export default async function handler(req, res) {
                         }
                     }
                 };
-                await set(targetRoomRef, initialRoom);
+                await set(roomRef, initialRoom);
                 return res.status(200).json({
                     success: true,
                     playerToken: newToken,
@@ -212,7 +246,10 @@ export default async function handler(req, res) {
                 if (playerToken && playerToken === currentPlayer.token) {
                     const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
                     logs.push(`🔄 ${safePlayerName} เชื่อมต่อกลับเข้าห้องสืบสวนอีกครั้ง`);
-                    await update(targetRoomRef, { caseLogs: logs.slice(-25) });
+                    await update(roomRef, {
+                        caseLogs: logs.slice(-25),
+                        updatedAt: now
+                    });
                     return res.status(200).json({
                         success: true,
                         playerToken: currentPlayer.token,
@@ -229,8 +266,8 @@ export default async function handler(req, res) {
             const existingScores = data.scores || {};
             const currentScore = typeof existingScores[safePlayerName] === "number" ? existingScores[safePlayerName] : 0;
 
-            await update(ref(db, `${targetRoomPath}/scores`), { [safePlayerName]: currentScore });
-            await update(ref(db, `${targetRoomPath}/players/${safePlayerName}`), {
+            await update(ref(db, `${roomPath}/scores`), { [safePlayerName]: currentScore });
+            await update(ref(db, `${roomPath}/players/${safePlayerName}`), {
                 name: safePlayerName,
                 token: assignedToken,
                 status: data.status === "lobby" ? "waiting" : "playing",
@@ -239,6 +276,7 @@ export default async function handler(req, res) {
                 clues: currentPlayer?.clues || [],
                 hasAccused: Boolean(currentPlayer?.hasAccused)
             });
+            await update(roomRef, { updatedAt: now });
 
             return res.status(200).json({
                 success: true,
@@ -286,6 +324,7 @@ export default async function handler(req, res) {
                 selections: { ...EMPTY_SELECTIONS, ...(data.selections || {}) },
                 caseLogs: Array.isArray(data.caseLogs) ? data.caseLogs : [],
                 scores: data.scores || {},
+                updatedAt: data.updatedAt || 0,
                 players: sanitizedPlayers,
                 murderer: canSeeSecret ? data.murderer : "",
                 weapon: canSeeSecret ? data.weapon : "",
@@ -360,6 +399,7 @@ export default async function handler(req, res) {
                 selections: { ...EMPTY_SELECTIONS },
                 caseLogs: logs.slice(-25),
                 scores,
+                updatedAt: Date.now(),
                 players: playersUpdate
             });
 
@@ -406,7 +446,8 @@ export default async function handler(req, res) {
                 decoyClue: savedDecoyClue,
                 decoyOwner: savedDecoyOwner,
                 status: "playing",
-                caseLogs: logs.slice(-25)
+                caseLogs: logs.slice(-25),
+                updatedAt: Date.now()
             });
 
             return res.status(200).json({ success: true });
@@ -451,7 +492,8 @@ export default async function handler(req, res) {
             await update(roomRef, {
                 selections: currentSelections,
                 forensicChangesLeft: changesLeft,
-                caseLogs: logs.slice(-25)
+                caseLogs: logs.slice(-25),
+                updatedAt: Date.now()
             });
 
             return res.status(200).json({ success: true });
@@ -475,7 +517,8 @@ export default async function handler(req, res) {
             await update(roomRef, {
                 round: nextRound,
                 forensicChangesLeft: changesLeft,
-                caseLogs: logs.slice(-25)
+                caseLogs: logs.slice(-25),
+                updatedAt: Date.now()
             });
 
             return res.status(200).json({ success: true });
@@ -505,6 +548,7 @@ export default async function handler(req, res) {
 
             const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
             const scores = { ...(data.scores || {}) };
+            const now = Date.now();
 
             const isExactMatch =
                 targetPlayer === data.murderer &&
@@ -527,7 +571,8 @@ export default async function handler(req, res) {
                     status: "ended",
                     winner: "investigators",
                     scores,
-                    caseLogs: logs.slice(-25)
+                    caseLogs: logs.slice(-25),
+                    updatedAt: now
                 });
             } else {
                 const hitDecoyTrap = Boolean(
@@ -575,13 +620,15 @@ export default async function handler(req, res) {
                         winner: "murderer",
                         selections: currentSelections,
                         scores,
-                        caseLogs: logs.slice(-25)
+                        caseLogs: logs.slice(-25),
+                        updatedAt: now
                     });
                 } else {
                     await update(roomRef, {
                         selections: currentSelections,
                         scores,
-                        caseLogs: logs.slice(-25)
+                        caseLogs: logs.slice(-25),
+                        updatedAt: now
                     });
                 }
             }
@@ -637,6 +684,7 @@ export default async function handler(req, res) {
                 selections: { ...EMPTY_SELECTIONS },
                 scores,
                 caseLogs: logs.slice(-25),
+                updatedAt: Date.now(),
                 players: resetPlayers
             });
 
