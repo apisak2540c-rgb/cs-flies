@@ -11,134 +11,328 @@ const firebaseConfig = {
     appId: process.env.FIREBASE_APP_ID
 };
 
-const WEAPONS_POOL = ["มีดปลอกผลไม้", "ยาพิษ", "ปืนพก", "เชือกผ้า", "ค้อนเหล็ก", "ไม้หน้าสาม", "สายไฟ", "หมอนหนุน", "อิฐบล็อก", "ขวานจาม"];
-const CLUES_POOL = ["รอยเลือด", "จดหมาย", "เส้นผม", "ไดอารี่", "นาฬิกาข้อมือ", "แหวนทอง", "ลิปสติก", "ขวดเหล้า", "ก้นบุหรี่", "แก้วกาแฟ"];
+const WEAPONS_POOL = [
+    "มีดปลอกผลไม้", "ยาพิษ", "ปืนพก", "เชือกผ้า", "ค้อนเหล็ก",
+    "ไม้หน้าสาม", "สายไฟ", "หมอนหนุน", "อิฐบล็อก", "ขวานจาม"
+];
+
+const CLUES_POOL = [
+    "รอยเลือด", "จดหมาย", "เส้นผม", "ไดอารี่", "นาฬิกาข้อมือ",
+    "แหวนทอง", "ลิปสติก", "ขวดเหล้า", "ก้นบุหรี่", "แก้วกาแฟ"
+];
+
+const EMPTY_SELECTIONS = {
+    location: "",
+    cause: "",
+    body: "",
+    motive: ""
+};
 
 function getRandomItems(pool, count) {
-    return [...pool].sort(() => 0.5 - Math.random()).slice(0, count);
+    const copy = [...pool];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, Math.min(count, copy.length));
+}
+
+function pickRandomItem(list) {
+    return list[Math.floor(Math.random() * list.length)];
 }
 
 export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-    res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization');
     res.setHeader('Vary', 'Origin');
 
     if (req.method === 'OPTIONS') return res.status(200).end();
 
     let bodyData = req.body;
     if (typeof bodyData === 'string' && bodyData.trim() !== '') {
-        try { bodyData = JSON.parse(bodyData); } catch (e) {}
+        try {
+            bodyData = JSON.parse(bodyData);
+        } catch (e) {
+            return res.status(400).json({ error: "Invalid JSON body" });
+        }
     }
 
-    if (!bodyData) bodyData = {};
-    const { action, roomId, playerName, weapon, clue, tileId, option, targetPlayer, accusedWeapon, accusedClue } = bodyData;
+    if (!bodyData || typeof bodyData !== 'object') bodyData = {};
 
-    if (!roomId) return res.status(200).json({ error: "Missing roomId" });
-    const roomRef = ref(db, 'csfiles_rooms/' + roomId);
+    const {
+        action,
+        roomId,
+        playerName,
+        weapon,
+        clue,
+        tileId,
+        option,
+        targetPlayer,
+        accusedWeapon,
+        accusedClue
+    } = bodyData;
 
-    let app, db;
+    if (!roomId || typeof roomId !== 'string') {
+        return res.status(400).json({ error: "Missing roomId" });
+    }
+
+    let db;
     try {
-        app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+        const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
         db = getDatabase(app);
     } catch (err) {
-        return res.status(200).json({ error: "Database Connection Error" });
+        return res.status(500).json({ error: "Database Connection Error: " + err.message });
     }
+
+    const roomPath = `csfiles_rooms/${roomId}`;
+    const roomRef = ref(db, roomPath);
 
     try {
         if (action === 'join') {
+            if (!playerName || typeof playerName !== 'string') {
+                return res.status(400).json({ error: "Missing playerName" });
+            }
+
             const snapshot = await get(roomRef);
             const data = snapshot.val();
+
             if (!data) {
                 const initialRoom = {
-                    status: "lobby", forensic: playerName, murderer: "", weapon: "", clue: "", winner: "",
-                    selections: { location: "", cause: "", body: "", motive: "" },
-                    players: { [playerName]: { status: "waiting", hasAccused: false } }
+                    status: "lobby",
+                    forensic: playerName,
+                    murderer: "",
+                    weapon: "",
+                    clue: "",
+                    winner: "",
+                    selections: { ...EMPTY_SELECTIONS },
+                    players: {
+                        [playerName]: {
+                            name: playerName,
+                            status: "waiting",
+                            role: "",
+                            weapons: [],
+                            clues: [],
+                            hasAccused: false
+                        }
+                    }
                 };
                 await set(roomRef, initialRoom);
             } else {
-                await update(ref(db, `csfiles_rooms/${roomId}/players`), { [playerName]: { status: "waiting", hasAccused: false } });
+                const existingPlayers = data.players || {};
+                const currentPlayer = existingPlayers[playerName] || {};
+                await update(ref(db, `${roomPath}/players/${playerName}`), {
+                    name: playerName,
+                    status: currentPlayer.status || "waiting",
+                    role: currentPlayer.role || "",
+                    weapons: currentPlayer.weapons || [],
+                    clues: currentPlayer.clues || [],
+                    hasAccused: Boolean(currentPlayer.hasAccused)
+                });
             }
             return res.status(200).json({ success: true });
         }
 
         if (action === 'getRoom') {
             const snapshot = await get(roomRef);
-            return res.status(200).json(snapshot.val() || { status: "none" });
+            const data = snapshot.val();
+            if (!data) return res.status(200).json({ status: "none" });
+
+            const players = data.players || {};
+            const requesterRole = playerName && players[playerName] ? players[playerName].role : "";
+            const canSeeSecret =
+                data.status === "ended" ||
+                requesterRole === "murderer" ||
+                requesterRole === "forensic" ||
+                data.forensic === playerName;
+
+            const safeData = {
+                ...data,
+                selections: { ...EMPTY_SELECTIONS, ...(data.selections || {}) },
+                players,
+                murderer: canSeeSecret ? data.murderer : "",
+                weapon: canSeeSecret ? data.weapon : "",
+                clue: canSeeSecret ? data.clue : ""
+            };
+
+            return res.status(200).json(safeData);
         }
 
         if (action === 'startGame') {
             const snapshot = await get(roomRef);
             const data = snapshot.val();
-            if (data) {
-                let playersUpdate = {};
-                const playerNames = Object.keys(data.players);
-                let murdererName = playerNames.find(p => p !== data.forensic) || playerNames[0];
-
-                playerNames.forEach(p => {
-                    playersUpdate[p] = {
-                        role: p === murdererName ? "murderer" : (p === data.forensic ? "forensic" : "investigator"),
-                        weapons: getRandomItems(WEAPONS_POOL, 4),
-                        clues: getRandomItems(CLUES_POOL, 4),
-                        hasAccused: false
-                    };
-                });
-
-                await update(ref(db, `csfiles_rooms/${roomId}`), {
-                    status: "murderer_select",
-                    murderer: murdererName,
-                    players: playersUpdate
-                });
+            if (!data || !data.players) {
+                return res.status(200).json({ error: "Room not found" });
             }
+
+            const playerNames = Object.keys(data.players);
+            if (playerNames.length < 3) {
+                return res.status(200).json({ error: "ต้องมีผู้เล่นอย่างน้อย 3 คนขึ้นไปจึงจะเริ่มเกมได้" });
+            }
+
+            // เลือกนักพิสูจน์หลักฐาน (ใช้คนแรกหรือสุ่มใหม่ถ้ารีเซ็ต)
+            const forensicName = data.forensic && playerNames.includes(data.forensic)
+                ? data.forensic
+                : playerNames[0];
+
+            const murdererCandidates = playerNames.filter(p => p !== forensicName);
+            const murdererName = pickRandomItem(murdererCandidates);
+
+            const playersUpdate = {};
+            playerNames.forEach(p => {
+                const isForensic = p === forensicName;
+                const isMurderer = p === murdererName;
+                playersUpdate[p] = {
+                    name: p,
+                    status: "playing",
+                    role: isMurderer ? "murderer" : (isForensic ? "forensic" : "investigator"),
+                    weapons: isForensic ? [] : getRandomItems(WEAPONS_POOL, 4),
+                    clues: isForensic ? [] : getRandomItems(CLUES_POOL, 4),
+                    hasAccused: false
+                };
+            });
+
+            await update(roomRef, {
+                status: "murderer_select",
+                forensic: forensicName,
+                murderer: murdererName,
+                weapon: "",
+                clue: "",
+                winner: "",
+                selections: { ...EMPTY_SELECTIONS },
+                players: playersUpdate
+            });
+
             return res.status(200).json({ success: true });
         }
 
-        // 🛠️ ฆาตกรส่งหลักฐานและอาวุธที่แอบเลือกใช้ก่อคดี
         if (action === 'selectCrime') {
-            await update(ref(db, `csfiles_rooms/${roomId}`), {
-                weapon: weapon,
-                clue: clue,
+            const snapshot = await get(roomRef);
+            const data = snapshot.val();
+            if (!data || data.status !== "murderer_select") {
+                return res.status(200).json({ error: "Invalid game phase" });
+            }
+            if (playerName !== data.murderer) {
+                return res.status(200).json({ error: "Only the murderer can select the crime" });
+            }
+
+            const murdererCards = data.players?.[playerName] || {};
+            const validWeapon = (murdererCards.weapons || []).includes(weapon);
+            const validClue = (murdererCards.clues || []).includes(clue);
+            if (!validWeapon || !validClue) {
+                return res.status(200).json({ error: "Invalid weapon or clue selection" });
+            }
+
+            await update(roomRef, {
+                weapon,
+                clue,
                 status: "playing"
             });
             return res.status(200).json({ success: true });
         }
 
-        // 🛠️ นักพิสูจน์หลักฐานกดปักหมุดกระดานชันสูตร
         if (action === 'selectTile') {
-            await update(ref(db, `csfiles_rooms/${roomId}/selections`), { [tileId]: option });
+            const snapshot = await get(roomRef);
+            const data = snapshot.val();
+            if (!data || data.status !== "playing") {
+                return res.status(200).json({ error: "Game is not in playing state" });
+            }
+            if (playerName !== data.forensic) {
+                return res.status(200).json({ error: "Only the forensic scientist can select tiles" });
+            }
+            if (!Object.prototype.hasOwnProperty.call(EMPTY_SELECTIONS, tileId)) {
+                return res.status(200).json({ error: "Invalid tileId" });
+            }
+
+            await update(ref(db, `${roomPath}/selections`), { [tileId]: option || "" });
             return res.status(200).json({ success: true });
         }
 
-        // 🛠️ ระบบกดส่งคำขอจับกุมคดี ตรวจสอบเงื่อนไขแพ้-ชนะแบบสากล
         if (action === 'accuse') {
             const snapshot = await get(roomRef);
             const data = snapshot.val();
-            if (data && data.status === "playing") {
-                await update(ref(db, `csfiles_rooms/${roomId}/players/${playerName}`), { hasAccused: true });
-                
-                // ตรวจสอบกฎเหล็ก: ชี้ตัว [ฆาตกร + อาวุธ + หลักฐาน] ถูกต้องพร้อมกันเป๊ะๆ ทั้ง 3 อย่าง
-                if (targetPlayer === data.murderer && accusedWeapon === data.weapon && accusedClue === data.clue) {
-                    await update(ref(db, `csfiles_rooms/${roomId}`), { status: "ended", winner: "investigators" });
-                } else {
-                    // ตรวจสอบเช็กว่าสิทธิ์การจับกุมของนักสืบทุกคนหมดลงแล้วหรือยัง
-                    const players = data.players;
-                    players[playerName].hasAccused = true;
-                    const investigators = Object.keys(players).filter(p => p !== data.forensic);
-                    const allFailed = investigators.every(p => players[p].hasAccused === true);
-                    
-                    if (allFailed) {
-                        await update(ref(db, `csfiles_rooms/${roomId}`), { status: "ended", winner: "murderer" });
-                    }
+            if (!data || data.status !== "playing") {
+                return res.status(200).json({ error: "Game is not in playing state" });
+            }
+
+            const players = data.players || {};
+            const accuser = players[playerName];
+            if (!accuser) {
+                return res.status(200).json({ error: "Player not found" });
+            }
+            if (playerName === data.forensic) {
+                return res.status(200).json({ error: "Forensic scientist cannot accuse" });
+            }
+            if (accuser.hasAccused) {
+                return res.status(200).json({ error: "คุณใช้สิทธิ์จับกุมไปแล้ว" });
+            }
+
+            await update(ref(db, `${roomPath}/players/${playerName}`), { hasAccused: true });
+            accuser.hasAccused = true;
+
+            const isExactMatch =
+                targetPlayer === data.murderer &&
+                accusedWeapon === data.weapon &&
+                accusedClue === data.clue;
+
+            if (isExactMatch) {
+                await update(roomRef, {
+                    status: "ended",
+                    winner: "investigators"
+                });
+            } else {
+                // นับเฉพาะนักสืบตัวจริง (ไม่รวมนักพิสูจน์หลักฐานและไม่รวมฆาตกร)
+                const trueInvestigators = Object.keys(players).filter(
+                    p => p !== data.forensic && p !== data.murderer
+                );
+                const allInvestigatorsFailed =
+                    trueInvestigators.length > 0 &&
+                    trueInvestigators.every(p => Boolean(players[p]?.hasAccused));
+
+                if (allInvestigatorsFailed) {
+                    await update(roomRef, {
+                        status: "ended",
+                        winner: "murderer"
+                    });
                 }
             }
+
             return res.status(200).json({ success: true });
         }
 
         if (action === 'resetGame') {
-            await set(roomRef, null);
+            const snapshot = await get(roomRef);
+            const data = snapshot.val();
+            if (!data) {
+                return res.status(200).json({ success: true });
+            }
+
+            const resetPlayers = {};
+            Object.keys(data.players || {}).forEach(p => {
+                resetPlayers[p] = {
+                    name: p,
+                    status: "waiting",
+                    role: "",
+                    weapons: [],
+                    clues: [],
+                    hasAccused: false
+                };
+            });
+
+            await update(roomRef, {
+                status: "lobby",
+                murderer: "",
+                weapon: "",
+                clue: "",
+                winner: "",
+                selections: { ...EMPTY_SELECTIONS },
+                players: resetPlayers
+            });
+
             return res.status(200).json({ success: true });
         }
+
         return res.status(200).json({ status: "ok" });
     } catch (error) {
         return res.status(200).json({ error: error.message });
