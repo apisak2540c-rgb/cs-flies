@@ -6,27 +6,31 @@
     <title>CS-Files Online</title>
     <style>
         body { font-family: 'Segoe UI', Tahoma, sans-serif; background-color: #121216; color: #e0e0e6; display: flex; flex-direction: column; align-items: center; margin: 0; padding: 20px; }
-        .card { background: #1c1c24; padding: 25px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.5); text-align: center; max-width: 850px; width: 100%; box-sizing: border-box; margin-bottom: 20px; border: 1px solid #2d2d3f; }
+        .card { background: #1c1c24; padding: 25px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.5); text-align: center; max-width: 900px; width: 100%; box-sizing: border-box; margin-bottom: 20px; border: 1px solid #2d2d3f; }
         input, button, select { padding: 12px; font-size: 1rem; border-radius: 6px; border: none; margin: 8px 0; width: 100%; box-sizing: border-box; }
         input, select { background: #2d2d3f; color: #fff; text-align: center; }
         button { background-color: #c0392b; color: white; font-weight: bold; cursor: pointer; transition: 0.2s; }
-        button:hover { background-color: #a93226; }
-        .players-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 15px; margin: 20px 0; }
-        .player-card { background: #252533; border: 1px solid #3b3b4f; border-radius: 8px; padding: 12px; text-align: left; position: relative; }
-        .evidence-tag { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; margin: 3px; font-weight: bold; cursor: pointer; }
-        .ev-weapon { background-color: #761c19; color: #ff9f9b; } 
-        .ev-clue { background-color: #1b4d3e; color: #9bffd9; } 
-        .forensic-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 20px 0; }
+        button:hover:not(:disabled) { background-color: #a93226; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .players-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 15px; margin: 20px 0; }
+        .player-card { background: #252533; border: 1px solid #3b3b4f; border-radius: 8px; padding: 12px; text-align: left; }
+        .evidence-tag { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; margin: 3px; font-weight: bold; }
+        .ev-weapon { background-color: #761c19; color: #ff9f9b; }
+        .ev-clue { background-color: #1b4d3e; color: #9bffd9; }
+        .forensic-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 20px 0; }
         .tile { background: #2a2a3a; padding: 10px; border-radius: 6px; border: 1px solid #444; font-size: 0.9rem; text-align: left; }
-        .tile-title { font-weight: bold; color: #f1c40f; margin-bottom: 5px; font-size: 0.85rem; }
-        .tile-option { padding: 4px 8px; margin: 2px 0; border-radius: 4px; cursor: pointer; font-size: 0.8rem; background: #333; }
+        .tile-title { font-weight: bold; color: #f1c40f; margin-bottom: 6px; font-size: 0.9rem; }
+        .tile-option { padding: 6px 8px; margin: 3px 0; border-radius: 4px; font-size: 0.85rem; background: #333; transition: 0.15s; }
+        .tile-option.clickable { cursor: pointer; }
+        .tile-option.clickable:hover { background: #444; }
         .tile-option.selected { background: #27ae60 !important; color: white; font-weight: bold; }
-        .role-badge { font-size: 1.4rem; font-weight: bold; padding: 10px 20px; border-radius: 6px; display: inline-block; margin-bottom: 15px; }
+        .role-badge { font-size: 1.3rem; font-weight: bold; padding: 10px 20px; border-radius: 6px; display: inline-block; margin-bottom: 15px; }
         .role-forensic { background: #2980b9; color: white; }
         .role-murderer { background: #c0392b; color: white; }
         .role-investigator { background: #27ae60; color: white; }
-        .alert-box { background: rgba(231, 76, 60, 0.1); border: 1px solid #e74c3c; padding: 12px; border-radius: 6px; margin: 15px 0; color: #ff7675; font-weight: bold; text-align: left; }
-        .accuse-zone { margin-top: 10px; padding: 8px; background: rgba(0,0,0,0.2); border-radius: 6px; }
+        .alert-box { background: rgba(231, 76, 60, 0.12); border: 1px solid #e74c3c; padding: 12px; border-radius: 6px; margin: 15px 0; color: #ff9f9b; font-weight: bold; text-align: left; }
+        .accuse-zone { margin-top: 10px; padding: 8px; background: rgba(0,0,0,0.25); border-radius: 6px; }
+        .status-bar { font-size: 0.9rem; color: #bdc3c7; margin-bottom: 10px; }
     </style>
 </head>
 <body>
@@ -34,7 +38,7 @@
     <h1>🕵️‍♂️ CS-Files: Deception</h1>
 
     <div class="card" id="setup-screen">
-        <h3>เข้าสู่กองพิสูจน์หลักฐาน (6-10 คน)</h3>
+        <h3>เข้าสู่กองพิสูจน์หลักฐาน (แนะนำ 6-10 คน)</h3>
         <input type="text" id="room-input" placeholder="รหัสห้อง (เช่น 555)" maxlength="10">
         <input type="text" id="name-input" placeholder="ชื่อเล่นของคุณ" maxlength="15">
         <button id="join-btn">เข้าร่วมทีมสืบสวน</button>
@@ -43,6 +47,7 @@
     <div class="card" id="lobby-screen" style="display: none;">
         <h3 id="room-display">ห้องหมายเลข: -</h3>
         <p style="color: #27ae60; font-weight: bold;">🔒 เชื่อมต่อผ่านระบบเรียบร้อยแล้ว</p>
+        <div id="player-count" class="status-bar">ผู้เล่นในห้อง: 0 คน</div>
         <div id="player-list" style="text-align: left; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 8px; margin: 15px 0;"></div>
         <button id="start-btn" style="background-color: #27ae60; display: none;">เริ่มแจกแจงคดี!</button>
     </div>
@@ -51,9 +56,9 @@
         <h3>🤫 ช่วงเวลาคดีปริศนา (ฆาตกรกำลังวางแผน...)</h3>
         <div id="murderer-choices-zone" style="display: none;">
             <p style="color: #e74c3c; font-weight: bold;">คุณคือฆาตกร! กรุณาเลือกอาวุธและหลักฐานอย่างละ 1 ชิ้นจากในมือของคุณ:</p>
-            <label>เลือกอาวุธสังหาร:</label>
+            <label for="murderer-weapon-select">เลือกอาวุธสังหาร:</label>
             <select id="murderer-weapon-select"></select>
-            <label>เลือกหลักฐานมัดตัว:</label>
+            <label for="murderer-clue-select">เลือกหลักฐานมัดตัว:</label>
             <select id="murderer-clue-select"></select>
             <button id="confirm-crime-btn" style="background-color: #27ae60;">บันทึกแผนฆาตกรรม</button>
         </div>
@@ -65,6 +70,7 @@
     <div class="card" id="game-screen" style="display: none;">
         <div id="role-container"></div>
         <div id="secret-reveal" class="alert-box" style="display: none;"></div>
+        <div id="game-status-text" class="status-bar"></div>
 
         <h3>📌 กระดานชันสูตรและบันทึกคดี</h3>
         <div id="forensic-display-board" class="forensic-board"></div>
@@ -74,10 +80,14 @@
 
         <button id="reset-btn" style="background-color: #7f8c8d; margin-top: 25px; width: auto; padding: 10px 30px;">รีเซ็ตเริ่มคดีใหม่</button>
     </div>
+
     <script>
         const BACKEND_URL = "https://cs-flies.vercel.app/game/api";
         let roomId = "";
         let myName = "";
+        let syncTimer = null;
+        let lastMurdererCardSignature = "";
+
         const forensicTiles = [
             { id: "location", title: "สถานที่เกิดเหตุ", options: ["บ้านพัก", "โรงแรม", "ผับ/บาร์", "ที่ทำงาน", "ที่สาธารณะ", "ยานพาหนะ"] },
             { id: "cause", title: "สาเหตุการตาย", options: ["ขาดอากาศ", "เสียเลือดมาก", "สารพิษ/ยาเกินขนาด", "บาดแผลถูกกระแทก", "อวัยวะล้มเหลว"] },
@@ -87,7 +97,15 @@
 
         function escapeHTML(str) {
             if (!str) return "";
-            return str.replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m]));
+            return String(str).replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[m]));
+        }
+
+        function isUserInteractingWithForm() {
+            const active = document.activeElement;
+            if (!active) return false;
+            return active.tagName === "SELECT" || active.tagName === "INPUT";
         }
 
         document.getElementById('join-btn').addEventListener('click', () => callBackend('join'));
@@ -97,30 +115,48 @@
         document.getElementById('confirm-crime-btn').addEventListener('click', () => {
             const w = document.getElementById('murderer-weapon-select').value;
             const c = document.getElementById('murderer-clue-select').value;
+            if (!w || !c) return alert("กรุณาเลือกอาวุธและหลักฐานให้ครบ");
             callBackend('selectCrime', { weapon: w, clue: c });
         });
 
         async function callBackend(action, extraData = {}) {
             if (action === 'join') {
-                roomId = escapeHTML(document.getElementById('room-input').value.trim()).substring(0, 10);
-                myName = escapeHTML(document.getElementById('name-input').value.trim()).substring(0, 15);
-                if(!roomId || !myName) return alert("กรุณากรอกข้อมูลให้ครบ!");
+                const rawRoom = document.getElementById('room-input').value.trim().substring(0, 10);
+                const rawName = document.getElementById('name-input').value.trim().substring(0, 15);
+                if (!rawRoom || !rawName) return alert("กรุณากรอกข้อมูลให้ครบ!");
+
+                roomId = rawRoom;
+                myName = rawName;
+                lastMurdererCardSignature = "";
+
                 document.getElementById('setup-screen').style.display = 'none';
                 document.getElementById('lobby-screen').style.display = 'block';
                 document.getElementById('room-display').textContent = `คดีหมายเลขห้อง: ${roomId}`;
-                setInterval(syncGame, 2000);
+
+                if (syncTimer) clearInterval(syncTimer);
+                syncTimer = setInterval(syncGame, 2000);
             }
+
             try {
-                await fetch(BACKEND_URL, {
+                const res = await fetch(BACKEND_URL, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' }, 
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action, roomId, playerName: myName, ...extraData })
                 });
-            } catch (e) { console.error("ระบบหลังบ้านขัดข้อง:", e); }
+                const result = await res.json().catch(() => null);
+                if (result && result.error) {
+                    alert(result.error);
+                }
+                if (action !== 'join') {
+                    await syncGame();
+                }
+            } catch (e) {
+                console.error("ระบบหลังบ้านขัดข้อง:", e);
+            }
         }
 
         async function syncGame() {
-            if (!roomId) return;
+            if (!roomId || isUserInteractingWithForm()) return;
             try {
                 const res = await fetch(BACKEND_URL, {
                     method: 'POST',
@@ -130,75 +166,95 @@
                 const data = await res.json();
                 if (!data || data.status === "none") return;
 
+                const playersObj = data.players || {};
+                const playerNames = Object.keys(playersObj);
+
                 if (data.status === "lobby") {
-                    document.getElementById('lobby-screen').style.display = 'block';
-                    document.getElementById('murderer-select-screen').style.display = 'none';
-                    document.getElementById('game-screen').style.display = 'none';
-                    
-                    const playerNames = data.players ? Object.keys(data.players) : [];
-                    document.getElementById('start-btn').style.display = (playerNames.length > 0 && playerNames[0] === myName) ? 'block' : 'none';
+                    lastMurdererCardSignature = "";
+                    showScreen('lobby-screen');
+                    document.getElementById('player-count').textContent = `ผู้เล่นในห้อง: ${playerNames.length} คน (แนะนำ 6-10 คน)`;
+
+                    const startBtn = document.getElementById('start-btn');
+                    startBtn.style.display = (playerNames.length > 0 && playerNames[0] === myName) ? 'block' : 'none';
 
                     const listDiv = document.getElementById('player-list');
                     listDiv.innerHTML = "";
-                    playerNames.forEach(p => {
+                    playerNames.forEach((p, idx) => {
                         const el = document.createElement('div');
-                        el.style.padding = "6px 10px"; el.style.margin = "4px 0"; el.style.background = "rgba(255,255,255,0.05)"; el.style.borderRadius = "4px";
-                        el.textContent = p === myName ? `🕵️‍♂️ เจ้าหน้าที่: ${p} (ตัวคุณ)` : `🕵️‍♂️ เจ้าหน้าที่: ${p}`;
+                        el.style.padding = "6px 10px";
+                        el.style.margin = "4px 0";
+                        el.style.background = "rgba(255,255,255,0.05)";
+                        el.style.borderRadius = "4px";
+                        const hostTag = idx === 0 ? " [หัวหน้าห้อง]" : "";
+                        el.textContent = p === myName ? `🕵️‍♂️ เจ้าหน้าที่: ${p}${hostTag} (ตัวคุณ)` : `🕵️‍♂️ เจ้าหน้าที่: ${p}${hostTag}`;
                         if (p === myName) el.style.color = "#f1c40f";
                         listDiv.appendChild(el);
                     });
                 } else if (data.status === "murderer_select") {
-                    document.getElementById('lobby-screen').style.display = 'none';
-                    document.getElementById('murderer-select-screen').style.display = 'block';
-                    document.getElementById('game-screen').style.display = 'none';
+                    showScreen('murderer-select-screen');
 
                     if (data.murderer === myName) {
                         document.getElementById('murderer-choices-zone').style.display = 'block';
                         document.getElementById('murderer-waiting-zone').style.display = 'none';
-                        
-                        const myCards = data.players[myName];
-                        const wSelect = document.getElementById('murderer-weapon-select');
-                        const cSelect = document.getElementById('murderer-clue-select');
-                        
-                        if (wSelect.options.length === 0) {
-                            myCards.weapons.forEach(w => wSelect.add(new Option(w, w)));
-                            myCards.clues.forEach(c => cSelect.add(new Option(c, c)));
+
+                        const myCards = playersObj[myName] || { weapons: [], clues: [] };
+                        const sig = JSON.stringify({ w: myCards.weapons, c: myCards.clues });
+                        if (sig !== lastMurdererCardSignature) {
+                            lastMurdererCardSignature = sig;
+                            const wSelect = document.getElementById('murderer-weapon-select');
+                            const cSelect = document.getElementById('murderer-clue-select');
+                            wSelect.innerHTML = "";
+                            cSelect.innerHTML = "";
+                            (myCards.weapons || []).forEach(w => wSelect.add(new Option(w, w)));
+                            (myCards.clues || []).forEach(c => cSelect.add(new Option(c, c)));
                         }
                     } else {
                         document.getElementById('murderer-choices-zone').style.display = 'none';
                         document.getElementById('murderer-waiting-zone').style.display = 'block';
                     }
                 } else if (data.status === "playing" || data.status === "ended") {
-                    document.getElementById('lobby-screen').style.display = 'none';
-                    document.getElementById('murderer-select-screen').style.display = 'none';
-                    document.getElementById('game-screen').style.display = 'block';
+                    showScreen('game-screen');
                     renderGame(data);
                 }
-            } catch (e) { console.error("ซิงค์เกมล้มเหลว:", e); }
+            } catch (e) {
+                console.error("ซิงค์เกมล้มเหลว:", e);
+            }
         }
+
+        function showScreen(activeId) {
+            ['setup-screen', 'lobby-screen', 'murderer-select-screen', 'game-screen'].forEach(id => {
+                document.getElementById(id).style.display = (id === activeId) ? 'block' : 'none';
+            });
+        }
+
         function renderGame(data) {
             const roleContainer = document.getElementById('role-container');
             const secretReveal = document.getElementById('secret-reveal');
-            const myData = data.players[myName];
+            const statusText = document.getElementById('game-status-text');
+            const playersObj = data.players || {};
+            const myData = playersObj[myName] || {};
 
             if (data.status === "ended") {
-                roleContainer.innerHTML = `<span class="role-badge" style="background:#f39c12">🏁 จบคดี: ฝั่ง ${data.winner === 'investigators' ? 'ทีมสืบสวนชนะคดี!' : 'ฆาตกรชนะคดี!'}</span>`;
+                const winLabel = data.winner === 'investigators' ? 'ทีมสืบสวนชนะคดี!' : 'ฆาตกรชนะคดี!';
+                roleContainer.innerHTML = `<span class="role-badge" style="background:#f39c12">🏁 จบคดี: ${escapeHTML(winLabel)}</span>`;
                 secretReveal.style.display = "block";
-                secretReveal.innerHTML = `📢 เฉลยคดี: ฆาตกรคือ <strong>${data.murderer}</strong> ใช้ <span class="evidence-tag ev-weapon">${data.weapon}</span> และ <span class="evidence-tag ev-clue">${data.clue}</span>`;
-                return;
-            }
+                secretReveal.innerHTML = `📢 เฉลยคดี: ฆาตกรคือ <strong>${escapeHTML(data.murderer)}</strong> ใช้ <span class="evidence-tag ev-weapon">${escapeHTML(data.weapon)}</span> และ <span class="evidence-tag ev-clue">${escapeHTML(data.clue)}</span>`;
+                statusText.textContent = "คดีปิดลงแล้ว สามารถกด 'รีเซ็ตเริ่มคดีใหม่' เพื่อเล่นรอบถัดไป";
+            } else if (myData.role) {
+                const roleClass = myData.role === "forensic" ? "role-forensic" : (myData.role === "murderer" ? "role-murderer" : "role-investigator");
+                const roleText = myData.role === "forensic" ? "นักพิสูจน์หลักฐาน" : (myData.role === "murderer" ? "ฆาตกร" : "นักสืบ");
+                roleContainer.innerHTML = `<span class="role-badge ${roleClass}">บทบาทของคุณ: ${escapeHTML(roleText)}</span>`;
 
-            if (myData && myData.role) {
-                let roleClass = myData.role === "forensic" ? "role-forensic" : (myData.role === "murderer" ? "role-murderer" : "role-investigator");
-                let roleText = myData.role === "forensic" ? "นักพิสูจน์หลักฐาน" : (myData.role === "murderer" ? "ฆาตกร" : "นักสืบ");
-                roleContainer.innerHTML = `<span class="role-badge ${roleClass}">บทบาทของคุณ: ${roleText}</span>`;
-                
                 if ((myData.role === "murderer" || data.forensic === myName) && data.clue && data.weapon) {
                     secretReveal.style.display = "block";
-                    secretReveal.innerHTML = `⚠️ คดีลับสืบสวน: อาวุธสังหาร <span class="evidence-tag ev-weapon">${data.weapon}</span> และหลักฐานมัดตัว <span class="evidence-tag ev-clue">${data.clue}</span>`;
+                    secretReveal.innerHTML = `⚠️ คดีลับสืบสวน: อาวุธสังหาร <span class="evidence-tag ev-weapon">${escapeHTML(data.weapon)}</span> และหลักฐานมัดตัว <span class="evidence-tag ev-clue">${escapeHTML(data.clue)}</span>`;
                 } else {
                     secretReveal.style.display = "none";
                 }
+
+                statusText.textContent = data.forensic === myName
+                    ? "คุณเป็นนักพิสูจน์หลักฐาน: คลิกเลือกคำใบ้บนกระดานชันสูตรเพื่อช่วยทีมสืบสวน"
+                    : (myData.hasAccused ? "คุณใช้สิทธิ์จับกุมไปแล้ว รอผลจากทีมสืบสวนคนอื่น" : "วิเคราะห์คำใบ้และหลักฐาน แล้วใช้สิทธิ์จับกุมได้คนละ 1 ครั้ง");
             }
 
             const forensicBoard = document.getElementById('forensic-display-board');
@@ -206,14 +262,21 @@
             forensicTiles.forEach(tile => {
                 const tileEl = document.createElement('div');
                 tileEl.className = "tile";
-                tileEl.innerHTML = `<div class="tile-title">${tile.title}</div>`;
-                
+
+                const titleEl = document.createElement('div');
+                titleEl.className = "tile-title";
+                titleEl.textContent = tile.title;
+                tileEl.appendChild(titleEl);
+
                 tile.options.forEach(opt => {
                     const optEl = document.createElement('div');
-                    optEl.className = "tile-option"; optEl.textContent = opt;
-                    if (data.selections && data.selections[tile.id] === opt) optEl.classList.add('selected');
-
-                    if (data.forensic === myName) {
+                    optEl.className = "tile-option";
+                    optEl.textContent = opt;
+                    if (data.selections && data.selections[tile.id] === opt) {
+                        optEl.classList.add('selected');
+                    }
+                    if (data.status === "playing" && data.forensic === myName) {
+                        optEl.classList.add('clickable');
                         optEl.addEventListener('click', () => callBackend('selectTile', { tileId: tile.id, option: opt }));
                     }
                     tileEl.appendChild(optEl);
@@ -223,43 +286,75 @@
 
             const playersGrid = document.getElementById('game-players-grid');
             playersGrid.innerHTML = "";
-            Object.keys(data.players).forEach(p => {
-                const pData = data.players[p];
+
+            Object.keys(playersObj).forEach(p => {
                 if (p === data.forensic) return;
+                const pData = playersObj[p] || { weapons: [], clues: [], hasAccused: false };
 
                 const pCard = document.createElement('div');
                 pCard.className = "player-card";
-                pCard.innerHTML = `<strong>${p}</strong> ${p === myName ? '(ตัวคุณ)' : ''} ${pData.hasAccused ? '❌ (ใช้สิทธิ์จับกุมแล้ว)' : ''}<br><div style="margin-top:5px;"></div>`;
-                
-                pData.weapons.forEach(w => pCard.innerHTML += `<span class="evidence-tag ev-weapon">${w}</span>`);
-                pCard.innerHTML += "<br>";
-                pData.clues.forEach(c => pCard.innerHTML += `<span class="evidence-tag ev-clue">${c}</span>`);
 
-                if (data.forensic !== myName && !data.players[myName].hasAccused) {
+                const nameHeader = document.createElement('strong');
+                nameHeader.textContent = `${p}${p === myName ? ' (ตัวคุณ)' : ''}${pData.hasAccused ? ' ❌ (ใช้สิทธิ์จับกุมแล้ว)' : ''}`;
+                pCard.appendChild(nameHeader);
+                pCard.appendChild(document.createElement('br'));
+
+                const cardsWrap = document.createElement('div');
+                cardsWrap.style.marginTop = "6px";
+
+                (pData.weapons || []).forEach(w => {
+                    const tag = document.createElement('span');
+                    tag.className = "evidence-tag ev-weapon";
+                    tag.textContent = w;
+                    cardsWrap.appendChild(tag);
+                });
+
+                cardsWrap.appendChild(document.createElement('br'));
+
+                (pData.clues || []).forEach(c => {
+                    const tag = document.createElement('span');
+                    tag.className = "evidence-tag ev-clue";
+                    tag.textContent = c;
+                    cardsWrap.appendChild(tag);
+                });
+                pCard.appendChild(cardsWrap);
+
+                const canAccuse = data.status === "playing" && data.forensic !== myName && myData && !myData.hasAccused;
+                if (canAccuse) {
                     const accuseZone = document.createElement('div');
                     accuseZone.className = "accuse-zone";
-                    accuseZone.innerHTML = `
-                        <small>🚨 ยื่นตราขอจับกุมผู้เล่นคนนี้:</small>
-                        <select id="acc-w-${p}"><option value="">-- เลือกอาวุธ --</option></select>
-                        <select id="acc-c-${p}"><option value="">-- เลือกหลักฐาน --</option></select>
-                        <button id="btn-acc-${p}" style="padding:6px; font-size:0.85rem; background:#d35400;">ส่งตราจับกุม!</button>
-                    `;
+
+                    const label = document.createElement('small');
+                    label.textContent = "🚨 ยื่นตราขอจับกุมผู้เล่นคนนี้:";
+                    accuseZone.appendChild(label);
+
+                    const wSel = document.createElement('select');
+                    wSel.add(new Option("-- เลือกอาวุธ --", ""));
+                    (pData.weapons || []).forEach(w => wSel.add(new Option(w, w)));
+
+                    const cSel = document.createElement('select');
+                    cSel.add(new Option("-- เลือกหลักฐาน --", ""));
+                    (pData.clues || []).forEach(c => cSel.add(new Option(c, c)));
+
+                    const accBtn = document.createElement('button');
+                    accBtn.textContent = "ส่งตราจับกุม!";
+                    accBtn.style.padding = "6px";
+                    accBtn.style.fontSize = "0.85rem";
+                    accBtn.style.background = "#d35400";
+
+                    accBtn.addEventListener('click', () => {
+                        if (!wSel.value || !cSel.value) return alert("กรุณาเลือกอาวุธและหลักฐานให้ครบก่อนจับ!");
+                        if (confirm(`คุณต้องการใช้ตราสิทธิ์ตำรวจชี้ตัวจับกุม ${p} ใช่หรือไม่? (ใช้ได้ครั้งเดียวในเกม)`)) {
+                            callBackend('accuse', { targetPlayer: p, accusedWeapon: wSel.value, accusedClue: cSel.value });
+                        }
+                    });
+
+                    accuseZone.appendChild(wSel);
+                    accuseZone.appendChild(cSel);
+                    accuseZone.appendChild(accBtn);
                     pCard.appendChild(accuseZone);
-                    
-                    setTimeout(() => {
-                        const wSel = document.getElementById(`acc-w-${p}`);
-                        const cSel = document.getElementById(`acc-c-${p}`);
-                        pData.weapons.forEach(w => wSel.add(new Option(w, w)));
-                        pData.clues.forEach(c => cSel.add(new Option(c, c)));
-                        
-                        document.getElementById(`btn-acc-${p}`).addEventListener('click', () => {
-                            if(!wSel.value || !cSel.value) return alert("กรุณาเลือกอาวุธและหลักฐานให้ครบก่อนจับ!");
-                            if(confirm(`คุณต้องการใช้ตราสิทธิ์ตำรวจชี้ตัวจับกุม ${p} ใช่หรือไม่? (ใช้ได้ครั้งเดียวในเกม)`)) {
-                                callBackend('accuse', { targetPlayer: p, accusedWeapon: wSel.value, accusedClue: cSel.value });
-                            }
-                        });
-                    }, 50);
                 }
+
                 playersGrid.appendChild(pCard);
             });
         }
