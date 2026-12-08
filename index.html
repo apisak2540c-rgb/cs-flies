@@ -401,3 +401,376 @@
                     if (!isReconnect) {
                         showNotice(result?.error || "เกิดข้อผิดพลาดในการเชื่อมต่อกับเซิร์ฟเวอร์");
                     }
+                    return false;
+                }
+
+                roomId = targetRoom;
+                myName = targetName;
+                myToken = result.playerToken || tokenToSend || "";
+                lastMurdererSetupSignature = "";
+
+                if (myToken) {
+                    saveSession(roomId, myName, myToken);
+                }
+                updateReconnectButtonVisibility();
+
+                document.getElementById("setup-screen").style.display = "none";
+                document.getElementById("room-display").textContent = `คดีหมายเลขห้อง: ${roomId}`;
+
+                if (syncTimer) clearInterval(syncTimer);
+                syncTimer = setInterval(syncGame, 2000);
+
+                await syncGame();
+                if (result.reconnected) {
+                    showNotice(`เชื่อมต่อกลับเข้าห้อง ${roomId} สำเร็จแล้ว`);
+                }
+                return true;
+            } catch (e) {
+                console.error("ระบบหลังบ้านขัดข้อง:", e);
+                if (!isReconnect) {
+                    showNotice("ระบบหลังบ้านขัดข้องหรือไม่สามารถเชื่อมต่อได้ในขณะนี้");
+                }
+                return false;
+            }
+        }
+
+        async function callBackend(action, extraData = {}) {
+            clearNotice();
+            if (action === "join") {
+                const rawRoom = document.getElementById("room-input").value.trim().substring(0, 10);
+                const rawName = document.getElementById("name-input").value.trim().substring(0, 15);
+                if (!rawRoom || !rawName) return showNotice("กรุณากรอกรหัสห้องและชื่อเล่นให้ครบ");
+                await performJoin(rawRoom, rawName, "", false);
+                return;
+            }
+
+            try {
+                const res = await fetch(BACKEND_URL, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        action,
+                        roomId,
+                        playerName: myName,
+                        playerToken: myToken,
+                        ...extraData
+                    })
+                });
+                const result = await res.json().catch(() => null);
+                if (!result || result.error) {
+                    showNotice(result?.error || "เกิดข้อผิดพลาดในการเชื่อมต่อกับเซิร์ฟเวอร์");
+                    return;
+                }
+
+                await syncGame();
+            } catch (e) {
+                console.error("ระบบหลังบ้านขัดข้อง:", e);
+                showNotice("ระบบหลังบ้านขัดข้องหรือไม่สามารถเชื่อมต่อได้ในขณะนี้");
+            }
+        }
+
+        async function syncGame() {
+            if (!roomId || isUserInteractingWithForm()) return;
+            try {
+                const res = await fetch(BACKEND_URL, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        action: "getRoom",
+                        roomId,
+                        playerName: myName,
+                        playerToken: myToken
+                    })
+                });
+                const data = await res.json();
+                if (!data || data.status === "none") return;
+
+                const playersObj = data.players || {};
+                latestPlayersSnapshot = playersObj;
+                const playerNames = Object.keys(playersObj);
+                const hostName = data.host || playerNames[0] || "";
+
+                if (data.status === "lobby") {
+                    lastMurdererSetupSignature = "";
+                    showScreen("lobby-screen");
+                    document.getElementById("player-count").textContent = `ผู้เล่นในห้อง: ${playerNames.length} คน (ขั้นต่ำ 3 คน / แนะนำ 6-10 คน)`;
+
+                    const startBtn = document.getElementById("start-btn");
+                    startBtn.style.display = (hostName === myName) ? "block" : "none";
+
+                    const listDiv = document.getElementById("player-list");
+                    listDiv.innerHTML = "";
+                    playerNames.forEach(p => {
+                        const el = document.createElement("div");
+                        el.style.padding = "6px 10px";
+                        el.style.margin = "4px 0";
+                        el.style.background = "rgba(255,255,255,0.05)";
+                        el.style.borderRadius = "4px";
+                        const hostTag = p === hostName ? " [หัวหน้าห้อง]" : "";
+                        el.textContent = p === myName ? `🕵️‍♂️ เจ้าหน้าที่: ${p}${hostTag} (ตัวคุณ)` : `🕵️‍♂️ เจ้าหน้าที่: ${p}${hostTag}`;
+                        if (p === myName) el.style.color = "#f1c40f";
+                        listDiv.appendChild(el);
+                    });
+
+                    renderScoreboardInto(document.getElementById("lobby-scoreboard"), data.scores || {});
+                } else if (data.status === "murderer_select") {
+                    showScreen("murderer-select-screen");
+
+                    if (data.murderer === myName) {
+                        document.getElementById("murderer-choices-zone").style.display = "block";
+                        document.getElementById("murderer-waiting-zone").style.display = "none";
+
+                        const myCards = playersObj[myName] || { weapons: [], clues: [] };
+                        const otherPlayers = playerNames.filter(p => p !== myName && p !== data.forensic);
+                        const sig = JSON.stringify({
+                            w: myCards.weapons,
+                            c: myCards.clues,
+                            others: otherPlayers.map(p => ({ p, clues: playersObj[p]?.clues || [] }))
+                        });
+
+                        if (sig !== lastMurdererSetupSignature) {
+                            lastMurdererSetupSignature = sig;
+                            const wSelect = document.getElementById("murderer-weapon-select");
+                            const cSelect = document.getElementById("murderer-clue-select");
+                            const dOwnerSelect = document.getElementById("murderer-decoy-owner-select");
+
+                            wSelect.innerHTML = "";
+                            cSelect.innerHTML = "";
+                            dOwnerSelect.innerHTML = "";
+
+                            (myCards.weapons || []).forEach(w => wSelect.add(new Option(w, w)));
+                            (myCards.clues || []).forEach(c => cSelect.add(new Option(c, c)));
+
+                            dOwnerSelect.add(new Option("-- ไม่เลือกหลักฐานลวง --", ""));
+                            otherPlayers.forEach(p => dOwnerSelect.add(new Option(p, p)));
+                            populateDecoyClueOptions("", "");
+                        }
+                    } else {
+                        document.getElementById("murderer-choices-zone").style.display = "none";
+                        document.getElementById("murderer-waiting-zone").style.display = "block";
+                    }
+                } else if (data.status === "playing" || data.status === "ended") {
+                    showScreen("game-screen");
+                    renderGame(data);
+                }
+            } catch (e) {
+                console.error("ซิงค์เกมล้มเหลว:", e);
+            }
+        }
+
+        function showScreen(activeId) {
+            ["setup-screen", "lobby-screen", "murderer-select-screen", "game-screen"].forEach(id => {
+                document.getElementById(id).style.display = (id === activeId) ? "block" : "none";
+            });
+        }
+
+        function renderScoreboardInto(container, scoresObj) {
+            container.innerHTML = "";
+            const entries = Object.entries(scoresObj || {}).sort((a, b) => (b[1] || 0) - (a[1] || 0));
+            if (entries.length === 0) {
+                container.innerHTML = `<div class="score-row"><span>ยังไม่มีคะแนน</span><span>0 แต้ม</span></div>`;
+                return;
+            }
+            entries.forEach(([player, pts]) => {
+                const row = document.createElement("div");
+                row.className = "score-row";
+                const nameSpan = document.createElement("span");
+                nameSpan.textContent = player;
+                const scoreSpan = document.createElement("strong");
+                scoreSpan.textContent = `${pts || 0} แต้ม`;
+                row.appendChild(nameSpan);
+                row.appendChild(scoreSpan);
+                container.appendChild(row);
+            });
+        }
+
+        function renderGame(data) {
+            const roleContainer = document.getElementById("role-container");
+            const secretReveal = document.getElementById("secret-reveal");
+            const modifierBox = document.getElementById("case-modifier-box");
+            const statusText = document.getElementById("game-status-text");
+            const nextRoundBtn = document.getElementById("next-round-btn");
+            const resetBtn = document.getElementById("reset-btn");
+
+            const playersObj = data.players || {};
+            const myData = playersObj[myName] || {};
+            const hostName = data.host || Object.keys(playersObj)[0] || "";
+            const round = data.round || 1;
+            const changesLeft = typeof data.forensicChangesLeft === "number" ? data.forensicChangesLeft : 2;
+
+            modifierBox.textContent = `⚡ รอบที่ ${round} | เงื่อนไขพิเศษของคดี: ${data.caseModifier || "-"}`;
+            resetBtn.style.display = (hostName === myName) ? "inline-block" : "none";
+
+            if (data.status === "ended") {
+                nextRoundBtn.style.display = "none";
+                const winLabel = data.winner === "investigators" ? "ทีมสืบสวนชนะคดี!" : "ฆาตกรชนะคดี!";
+                roleContainer.innerHTML = `<span class="role-badge" style="background:#f39c12">🏁 จบคดี: ${escapeHTML(winLabel)}</span>`;
+                secretReveal.style.display = "block";
+                const decoyHtml = data.decoyClue
+                    ? ` | หลักฐานลวง: <span class="evidence-tag ev-decoy">${escapeHTML(data.decoyClue)}</span> (${escapeHTML(data.decoyOwner || "-")})`
+                    : "";
+                secretReveal.innerHTML = `📢 เฉลยคดี: ฆาตกรคือ <strong>${escapeHTML(data.murderer)}</strong> ใช้ <span class="evidence-tag ev-weapon">${escapeHTML(data.weapon)}</span> และ <span class="evidence-tag ev-clue">${escapeHTML(data.clue)}</span>${decoyHtml}`;
+                statusText.textContent = "คดีปิดลงแล้ว รอหัวหน้าห้องกด 'รีเซ็ตเริ่มคดีใหม่' เพื่อเล่นรอบถัดไปและสะสมคะแนนต่อ";
+            } else if (myData.role) {
+                const roleClass = myData.role === "forensic" ? "role-forensic" : (myData.role === "murderer" ? "role-murderer" : "role-investigator");
+                const roleText = myData.role === "forensic" ? "นักพิสูจน์หลักฐาน" : (myData.role === "murderer" ? "ฆาตกร" : "นักสืบ");
+                roleContainer.innerHTML = `<span class="role-badge ${roleClass}">บทบาทของคุณ: ${escapeHTML(roleText)}</span>`;
+
+                if ((myData.role === "murderer" || data.forensic === myName) && data.clue && data.weapon) {
+                    secretReveal.style.display = "block";
+                    const decoyHtml = data.decoyClue
+                        ? ` | หลักฐานลวง: <span class="evidence-tag ev-decoy">${escapeHTML(data.decoyClue)}</span> (ของ ${escapeHTML(data.decoyOwner || "-")})`
+                        : "";
+                    secretReveal.innerHTML = `⚠️ คดีลับสืบสวน: อาวุธสังหาร <span class="evidence-tag ev-weapon">${escapeHTML(data.weapon)}</span> และหลักฐานมัดตัว <span class="evidence-tag ev-clue">${escapeHTML(data.clue)}</span>${decoyHtml}`;
+                } else {
+                    secretReveal.style.display = "none";
+                }
+
+                nextRoundBtn.style.display = data.forensic === myName ? "inline-block" : "none";
+                statusText.textContent = data.forensic === myName
+                    ? `คุณคือนักพิสูจน์หลักฐาน: เลือกคำใบ้บนกระดาน (โควตาเปลี่ยนคำใบ้คงเหลือ: ${changesLeft} ครั้ง)`
+                    : (myData.hasAccused ? "คุณใช้สิทธิ์จับกุมไปแล้ว รอผลจากทีมสืบสวนคนอื่น" : "วิเคราะห์คำใบ้และหลักฐาน แล้วใช้สิทธิ์จับกุมได้คนละ 1 ครั้ง");
+            }
+
+            const forensicBoard = document.getElementById("forensic-display-board");
+            forensicBoard.innerHTML = "";
+            forensicTiles.forEach(tile => {
+                const tileEl = document.createElement("div");
+                tileEl.className = "tile";
+
+                const titleEl = document.createElement("div");
+                titleEl.className = "tile-title";
+                titleEl.textContent = tile.title;
+                tileEl.appendChild(titleEl);
+
+                tile.options.forEach(opt => {
+                    const optEl = document.createElement("div");
+                    optEl.className = "tile-option";
+                    optEl.textContent = opt;
+                    if (data.selections && data.selections[tile.id] === opt) {
+                        optEl.classList.add("selected");
+                    }
+                    if (data.status === "playing" && data.forensic === myName) {
+                        optEl.classList.add("clickable");
+                        optEl.addEventListener("click", () => callBackend("selectTile", { tileId: tile.id, option: opt }));
+                    }
+                    tileEl.appendChild(optEl);
+                });
+                forensicBoard.appendChild(tileEl);
+            });
+
+            const playersGrid = document.getElementById("game-players-grid");
+            playersGrid.innerHTML = "";
+
+            Object.keys(playersObj).forEach(p => {
+                if (p === data.forensic) return;
+                const pData = playersObj[p] || { weapons: [], clues: [], hasAccused: false };
+
+                const pCard = document.createElement("div");
+                pCard.className = "player-card";
+
+                const nameHeader = document.createElement("strong");
+                nameHeader.textContent = `${p}${p === myName ? " (ตัวคุณ)" : ""}${pData.hasAccused ? " ❌ (ใช้สิทธิ์จับกุมแล้ว)" : ""}`;
+                pCard.appendChild(nameHeader);
+                pCard.appendChild(document.createElement("br"));
+
+                const cardsWrap = document.createElement("div");
+                cardsWrap.style.marginTop = "6px";
+
+                (pData.weapons || []).forEach(w => {
+                    const tag = document.createElement("span");
+                    tag.className = "evidence-tag ev-weapon";
+                    tag.textContent = w;
+                    cardsWrap.appendChild(tag);
+                });
+
+                cardsWrap.appendChild(document.createElement("br"));
+
+                (pData.clues || []).forEach(c => {
+                    const tag = document.createElement("span");
+                    tag.className = "evidence-tag ev-clue";
+                    tag.textContent = c;
+                    cardsWrap.appendChild(tag);
+                });
+                pCard.appendChild(cardsWrap);
+
+                const canAccuse = data.status === "playing" && data.forensic !== myName && myData && !myData.hasAccused;
+                if (canAccuse) {
+                    const accuseZone = document.createElement("div");
+                    accuseZone.className = "accuse-zone";
+
+                    const label = document.createElement("small");
+                    label.textContent = "🚨 ยื่นตราขอจับกุมผู้เล่นคนนี้:";
+                    accuseZone.appendChild(label);
+
+                    const wSel = document.createElement("select");
+                    wSel.add(new Option("-- เลือกอาวุธ --", ""));
+                    (pData.weapons || []).forEach(w => wSel.add(new Option(w, w)));
+
+                    const cSel = document.createElement("select");
+                    cSel.add(new Option("-- เลือกหลักฐาน --", ""));
+                    (pData.clues || []).forEach(c => cSel.add(new Option(c, c)));
+
+                    const accBtn = document.createElement("button");
+                    accBtn.textContent = "ส่งตราจับกุม!";
+                    accBtn.style.padding = "6px";
+                    accBtn.style.fontSize = "0.85rem";
+                    accBtn.style.background = "#d35400";
+
+                    accBtn.addEventListener("click", () => {
+                        if (!wSel.value || !cSel.value) return showNotice("กรุณาเลือกอาวุธและหลักฐานให้ครบก่อนจับ");
+                        if (confirm(`คุณต้องการใช้ตราสิทธิ์ตำรวจชี้ตัวจับกุม ${p} ใช่หรือไม่? (ใช้ได้ครั้งเดียวในเกม)`)) {
+                            callBackend("accuse", { targetPlayer: p, accusedWeapon: wSel.value, accusedClue: cSel.value });
+                        }
+                    });
+
+                    accuseZone.appendChild(wSel);
+                    accuseZone.appendChild(cSel);
+                    accuseZone.appendChild(accBtn);
+                    pCard.appendChild(accuseZone);
+                }
+
+                playersGrid.appendChild(pCard);
+            });
+
+            const logsContainer = document.getElementById("case-logs-list");
+            logsContainer.innerHTML = "";
+            const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs].reverse() : [];
+            if (logs.length === 0) {
+                logsContainer.innerHTML = `<div class="log-item">ยังไม่มีบันทึกเหตุการณ์</div>`;
+            } else {
+                logs.forEach(item => {
+                    const div = document.createElement("div");
+                    div.className = "log-item";
+                    div.textContent = item;
+                    logsContainer.appendChild(div);
+                });
+            }
+
+            renderScoreboardInto(document.getElementById("game-scoreboard-list"), data.scores || {});
+        }
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible" && roomId) {
+                syncGame();
+            }
+        });
+
+        window.addEventListener("online", () => {
+            if (roomId) {
+                showNotice("กลับมาออนไลน์แล้ว กำลังซิงค์สถานะห้อง...");
+                syncGame();
+            }
+        });
+
+        window.addEventListener("DOMContentLoaded", () => {
+            updateReconnectButtonVisibility();
+            const saved = loadSavedSession();
+            if (saved) {
+                document.getElementById("room-input").value = saved.roomId;
+                document.getElementById("name-input").value = saved.playerName;
+            }
+        });
+    </script>
+</body>
+</html>
