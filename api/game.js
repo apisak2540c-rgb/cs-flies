@@ -13,12 +13,23 @@ const firebaseConfig = {
 
 const WEAPONS_POOL = [
     "มีดปลอกผลไม้", "ยาพิษ", "ปืนพก", "เชือกผ้า", "ค้อนเหล็ก",
-    "ไม้หน้าสาม", "สายไฟ", "หมอนหนุน", "อิฐบล็อก", "ขวานจาม"
+    "ไม้หน้าสาม", "สายไฟ", "หมอนหนุน", "อิฐบล็อก", "ขวานจาม",
+    "มีดทำครัว", "กรรไกรโลหะ", "ท่อเหล็ก", "เข็มฉีดยา", "ประแจ",
+    "แก้วแตก", "ไม้กอล์ฟ", "สายรัดพลาสติก", "สารเคมีกัดกร่อน", "ไม้เบสบอล"
 ];
 
 const CLUES_POOL = [
     "รอยเลือด", "จดหมาย", "เส้นผม", "ไดอารี่", "นาฬิกาข้อมือ",
-    "แหวนทอง", "ลิปสติก", "ขวดเหล้า", "ก้นบุหรี่", "แก้วกาแฟ"
+    "แหวนทอง", "ลิปสติก", "ขวดเหล้า", "ก้นบุหรี่", "แก้วกาแฟ",
+    "รอยนิ้วมือ", "กุญแจรถ", "โทรศัพท์มือถือ", "ใบเสร็จรับเงิน", "คราบเขม่า",
+    "กระเป๋าตังค์", "ผ้าเช็ดหน้า", "เศษผ้า", "รอยเท้า", "บัตรประจำตัว"
+];
+
+const CASE_MODIFIERS = [
+    "ฆาตกรต้องทำตัวเหมือนผู้บริสุทธิ์ระดับสูงสุด",
+    "คำใบ้เน้นไปที่ความสัมพันธ์หรือแรงจูงใจแฝง",
+    "หลักฐานลวงอาจหลอกให้ทีมสืบสวนจับผิดตัวได้ง่ายขึ้น",
+    "ทุกร่องรอยบนที่เกิดเหตุมีความหมายซ่อนอยู่"
 ];
 
 const EMPTY_SELECTIONS = {
@@ -44,6 +55,7 @@ function pickRandomItem(list) {
 export default async function handler(req, res) {
     const allowedOrigins = [
         "https://apisak2540c-rgb.github.io",
+        "https://cs-flies.vercel.app",
         "http://localhost:3000",
         "http://127.0.0.1:5500"
     ];
@@ -54,6 +66,7 @@ export default async function handler(req, res) {
         res.setHeader("Access-Control-Allow-Origin", "*");
     }
 
+    res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader(
         "Access-Control-Allow-Headers",
@@ -66,7 +79,7 @@ export default async function handler(req, res) {
     }
 
     let bodyData = req.body;
-    if (typeof bodyData === 'string' && bodyData.trim() !== '') {
+    if (typeof bodyData === "string" && bodyData.trim() !== "") {
         try {
             bodyData = JSON.parse(bodyData);
         } catch (e) {
@@ -74,7 +87,7 @@ export default async function handler(req, res) {
         }
     }
 
-    if (!bodyData || typeof bodyData !== 'object') bodyData = {};
+    if (!bodyData || typeof bodyData !== "object") bodyData = {};
 
     const {
         action,
@@ -82,6 +95,7 @@ export default async function handler(req, res) {
         playerName,
         weapon,
         clue,
+        decoyClue,
         tileId,
         option,
         targetPlayer,
@@ -89,7 +103,7 @@ export default async function handler(req, res) {
         accusedClue
     } = bodyData;
 
-    if (!roomId || typeof roomId !== 'string') {
+    if (!roomId || typeof roomId !== "string") {
         return res.status(400).json({ error: "Missing roomId" });
     }
 
@@ -105,8 +119,8 @@ export default async function handler(req, res) {
     const roomRef = ref(db, roomPath);
 
     try {
-        if (action === 'join') {
-            if (!playerName || typeof playerName !== 'string') {
+        if (action === "join") {
+            if (!playerName || typeof playerName !== "string") {
                 return res.status(400).json({ error: "Missing playerName" });
             }
 
@@ -120,8 +134,14 @@ export default async function handler(req, res) {
                     murderer: "",
                     weapon: "",
                     clue: "",
+                    decoyClue: "",
                     winner: "",
+                    round: 1,
+                    forensicChangesLeft: 2,
+                    caseModifier: pickRandomItem(CASE_MODIFIERS),
                     selections: { ...EMPTY_SELECTIONS },
+                    caseLogs: [`เปิดห้องสืบสวน ${roomId} โดย ${playerName}`],
+                    scores: { [playerName]: 0 },
                     players: {
                         [playerName]: {
                             name: playerName,
@@ -135,8 +155,12 @@ export default async function handler(req, res) {
                 };
                 await set(roomRef, initialRoom);
             } else {
+                const existingScores = data.scores || {};
+                const currentScore = typeof existingScores[playerName] === "number" ? existingScores[playerName] : 0;
                 const existingPlayers = data.players || {};
                 const currentPlayer = existingPlayers[playerName] || {};
+
+                await update(ref(db, `${roomPath}/scores`), { [playerName]: currentScore });
                 await update(ref(db, `${roomPath}/players/${playerName}`), {
                     name: playerName,
                     status: currentPlayer.status || "waiting",
@@ -149,7 +173,7 @@ export default async function handler(req, res) {
             return res.status(200).json({ success: true });
         }
 
-        if (action === 'getRoom') {
+        if (action === "getRoom") {
             const snapshot = await get(roomRef);
             const data = snapshot.val();
             if (!data) return res.status(200).json({ status: "none" });
@@ -162,19 +186,23 @@ export default async function handler(req, res) {
                 requesterRole === "forensic" ||
                 data.forensic === playerName;
 
-            const safeData = {
+            return res.status(200).json({
                 ...data,
+                round: data.round || 1,
+                forensicChangesLeft: typeof data.forensicChangesLeft === "number" ? data.forensicChangesLeft : 2,
+                caseModifier: data.caseModifier || CASE_MODIFIERS[0],
                 selections: { ...EMPTY_SELECTIONS, ...(data.selections || {}) },
+                caseLogs: Array.isArray(data.caseLogs) ? data.caseLogs : [],
+                scores: data.scores || {},
                 players,
                 murderer: canSeeSecret ? data.murderer : "",
                 weapon: canSeeSecret ? data.weapon : "",
-                clue: canSeeSecret ? data.clue : ""
-            };
-
-            return res.status(200).json(safeData);
+                clue: canSeeSecret ? data.clue : "",
+                decoyClue: canSeeSecret ? (data.decoyClue || "") : ""
+            });
         }
 
-        if (action === 'startGame') {
+        if (action === "startGame") {
             const snapshot = await get(roomRef);
             const data = snapshot.val();
             if (!data || !data.players) {
@@ -186,16 +214,18 @@ export default async function handler(req, res) {
                 return res.status(200).json({ error: "ต้องมีผู้เล่นอย่างน้อย 3 คนขึ้นไปจึงจะเริ่มเกมได้" });
             }
 
-            // เลือกนักพิสูจน์หลักฐาน (ใช้คนแรกหรือสุ่มใหม่ถ้ารีเซ็ต)
             const forensicName = data.forensic && playerNames.includes(data.forensic)
                 ? data.forensic
                 : playerNames[0];
 
             const murdererCandidates = playerNames.filter(p => p !== forensicName);
             const murdererName = pickRandomItem(murdererCandidates);
+            const modifier = pickRandomItem(CASE_MODIFIERS);
 
+            const scores = { ...(data.scores || {}) };
             const playersUpdate = {};
             playerNames.forEach(p => {
+                if (typeof scores[p] !== "number") scores[p] = 0;
                 const isForensic = p === forensicName;
                 const isMurderer = p === murdererName;
                 playersUpdate[p] = {
@@ -208,21 +238,30 @@ export default async function handler(req, res) {
                 };
             });
 
+            const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
+            logs.push(`เริ่มคดีรอบที่ 1 — เงื่อนไขคดี: ${modifier}`);
+
             await update(roomRef, {
                 status: "murderer_select",
                 forensic: forensicName,
                 murderer: murdererName,
                 weapon: "",
                 clue: "",
+                decoyClue: "",
                 winner: "",
+                round: 1,
+                forensicChangesLeft: 2,
+                caseModifier: modifier,
                 selections: { ...EMPTY_SELECTIONS },
+                caseLogs: logs.slice(-25),
+                scores,
                 players: playersUpdate
             });
 
             return res.status(200).json({ success: true });
         }
 
-        if (action === 'selectCrime') {
+        if (action === "selectCrime") {
             const snapshot = await get(roomRef);
             const data = snapshot.val();
             if (!data || data.status !== "murderer_select") {
@@ -236,18 +275,29 @@ export default async function handler(req, res) {
             const validWeapon = (murdererCards.weapons || []).includes(weapon);
             const validClue = (murdererCards.clues || []).includes(clue);
             if (!validWeapon || !validClue) {
-                return res.status(200).json({ error: "Invalid weapon or clue selection" });
+                return res.status(200).json({ error: "กรุณาเลือกอาวุธและหลักฐานจริงให้ถูกต้อง" });
             }
+
+            const validDecoy = !decoyClue || CLUES_POOL.includes(decoyClue);
+            if (!validDecoy) {
+                return res.status(200).json({ error: "หลักฐานลวงไม่ถูกต้อง" });
+            }
+
+            const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
+            logs.push("ฆาตกรวางแผนคดีเสร็จสิ้น เริ่มการชันสูตรรอบที่ 1");
 
             await update(roomRef, {
                 weapon,
                 clue,
-                status: "playing"
+                decoyClue: decoyClue || "",
+                status: "playing",
+                caseLogs: logs.slice(-25)
             });
+
             return res.status(200).json({ success: true });
         }
 
-        if (action === 'selectTile') {
+        if (action === "selectTile") {
             const snapshot = await get(roomRef);
             const data = snapshot.val();
             if (!data || data.status !== "playing") {
@@ -260,11 +310,64 @@ export default async function handler(req, res) {
                 return res.status(200).json({ error: "Invalid tileId" });
             }
 
-            await update(ref(db, `${roomPath}/selections`), { [tileId]: option || "" });
+            const currentSelections = { ...EMPTY_SELECTIONS, ...(data.selections || {}) };
+            const previousOption = currentSelections[tileId] || "";
+            const nextOption = option || "";
+
+            if (previousOption === nextOption) {
+                return res.status(200).json({ success: true });
+            }
+
+            let changesLeft = typeof data.forensicChangesLeft === "number" ? data.forensicChangesLeft : 2;
+            const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
+
+            // หากช่องนั้นมีตัวเลือกอยู่แล้ว นับเป็นการ "เปลี่ยนคำใบ้"
+            if (previousOption !== "") {
+                if (changesLeft <= 0) {
+                    return res.status(200).json({ error: "โควตาการเปลี่ยนคำใบ้ของนักพิสูจน์หลักฐานหมดแล้ว" });
+                }
+                changesLeft -= 1;
+                logs.push(`นักพิสูจน์หลักฐานเปลี่ยนคำใบ้เป็น "${nextOption}" (เหลือโควตาเปลี่ยน ${changesLeft} ครั้ง)`);
+            } else {
+                logs.push(`นักพิสูจน์หลักฐานปักหมุดคำใบ้ "${nextOption}"`);
+            }
+
+            currentSelections[tileId] = nextOption;
+
+            await update(roomRef, {
+                selections: currentSelections,
+                forensicChangesLeft: changesLeft,
+                caseLogs: logs.slice(-25)
+            });
+
             return res.status(200).json({ success: true });
         }
 
-        if (action === 'accuse') {
+        if (action === "nextRound") {
+            const snapshot = await get(roomRef);
+            const data = snapshot.val();
+            if (!data || data.status !== "playing") {
+                return res.status(200).json({ error: "Game is not in playing state" });
+            }
+            if (playerName !== data.forensic) {
+                return res.status(200).json({ error: "เฉพาะนักพิสูจน์หลักฐานเท่านั้นที่เลื่อนรอบได้" });
+            }
+
+            const nextRound = (data.round || 1) + 1;
+            const changesLeft = (typeof data.forensicChangesLeft === "number" ? data.forensicChangesLeft : 0) + 1;
+            const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
+            logs.push(`เข้าสู่การสืบสวนรอบที่ ${nextRound} (นักพิสูจน์หลักฐานได้โควตาเปลี่ยนคำใบ้เพิ่ม +1)`);
+
+            await update(roomRef, {
+                round: nextRound,
+                forensicChangesLeft: changesLeft,
+                caseLogs: logs.slice(-25)
+            });
+
+            return res.status(200).json({ success: true });
+        }
+
+        if (action === "accuse") {
             const snapshot = await get(roomRef);
             const data = snapshot.val();
             if (!data || data.status !== "playing") {
@@ -286,18 +389,36 @@ export default async function handler(req, res) {
             await update(ref(db, `${roomPath}/players/${playerName}`), { hasAccused: true });
             accuser.hasAccused = true;
 
+            const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
+            const scores = { ...(data.scores || {}) };
+
             const isExactMatch =
                 targetPlayer === data.murderer &&
                 accusedWeapon === data.weapon &&
                 accusedClue === data.clue;
 
             if (isExactMatch) {
+                logs.push(`🎯 ${playerName} ยื่นตราจับกุม ${targetPlayer} พร้อม "${accusedWeapon}" และ "${accusedClue}" สำเร็จ! ทีมสืบสวนชนะคดี`);
+                Object.keys(players).forEach(p => {
+                    scores[p] = typeof scores[p] === "number" ? scores[p] : 0;
+                    if (players[p].role === "investigator" || players[p].role === "forensic") {
+                        scores[p] += 2;
+                    }
+                    if (p === playerName) {
+                        scores[p] += 1;
+                    }
+                });
+
                 await update(roomRef, {
                     status: "ended",
-                    winner: "investigators"
+                    winner: "investigators",
+                    scores,
+                    caseLogs: logs.slice(-25)
                 });
             } else {
-                // นับเฉพาะนักสืบตัวจริง (ไม่รวมนักพิสูจน์หลักฐานและไม่รวมฆาตกร)
+                const decoyNote = data.decoyClue && accusedClue === data.decoyClue ? " (ติดกับดักหลักฐานลวง!)" : "";
+                logs.push(`❌ ${playerName} จับกุม ${targetPlayer} ด้วย "${accusedWeapon}" + "${accusedClue}" ไม่สำเร็จ${decoyNote}`);
+
                 const trueInvestigators = Object.keys(players).filter(
                     p => p !== data.forensic && p !== data.murderer
                 );
@@ -306,9 +427,23 @@ export default async function handler(req, res) {
                     trueInvestigators.every(p => Boolean(players[p]?.hasAccused));
 
                 if (allInvestigatorsFailed) {
+                    logs.push(`🕵️‍♂️ สิทธิ์จับกุมของทีมสืบสวนหมดลง! ฆาตกร (${data.murderer}) ชนะคดี`);
+                    Object.keys(players).forEach(p => {
+                        scores[p] = typeof scores[p] === "number" ? scores[p] : 0;
+                        if (players[p].role === "murderer") {
+                            scores[p] += 3;
+                        }
+                    });
+
                     await update(roomRef, {
                         status: "ended",
-                        winner: "murderer"
+                        winner: "murderer",
+                        scores,
+                        caseLogs: logs.slice(-25)
+                    });
+                } else {
+                    await update(roomRef, {
+                        caseLogs: logs.slice(-25)
                     });
                 }
             }
@@ -316,7 +451,7 @@ export default async function handler(req, res) {
             return res.status(200).json({ success: true });
         }
 
-        if (action === 'resetGame') {
+        if (action === "resetGame") {
             const snapshot = await get(roomRef);
             const data = snapshot.val();
             if (!data) {
@@ -324,7 +459,9 @@ export default async function handler(req, res) {
             }
 
             const resetPlayers = {};
+            const scores = { ...(data.scores || {}) };
             Object.keys(data.players || {}).forEach(p => {
+                if (typeof scores[p] !== "number") scores[p] = 0;
                 resetPlayers[p] = {
                     name: p,
                     status: "waiting",
@@ -335,13 +472,22 @@ export default async function handler(req, res) {
                 };
             });
 
+            const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
+            logs.push("รีเซ็ตห้องเพื่อเตรียมเริ่มคดีใหม่ (คะแนนสะสมยังคงอยู่)");
+
             await update(roomRef, {
                 status: "lobby",
                 murderer: "",
                 weapon: "",
                 clue: "",
+                decoyClue: "",
                 winner: "",
+                round: 1,
+                forensicChangesLeft: 2,
+                caseModifier: pickRandomItem(CASE_MODIFIERS),
                 selections: { ...EMPTY_SELECTIONS },
+                scores,
+                caseLogs: logs.slice(-25),
                 players: resetPlayers
             });
 
