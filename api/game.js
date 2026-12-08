@@ -187,7 +187,7 @@ export default async function handler(req, res) {
                     }
                 };
                 await set(roomRef, initialRoom);
-                return res.status(200).json({ success: true, playerToken: newToken });
+                return res.status(200).json({ success: true, playerToken: newToken, reconnected: false });
             }
 
             const existingPlayers = data.players || {};
@@ -195,7 +195,15 @@ export default async function handler(req, res) {
 
             if (currentPlayer && currentPlayer.token) {
                 if (playerToken && playerToken === currentPlayer.token) {
-                    return res.status(200).json({ success: true, playerToken: currentPlayer.token });
+                    const logs = Array.isArray(data.caseLogs) ? [...data.caseLogs] : [];
+                    logs.push(`🔄 ${playerName} เชื่อมต่อกลับเข้าห้องสืบสวนอีกครั้ง`);
+                    await update(roomRef, { caseLogs: logs.slice(-25) });
+                    return res.status(200).json({
+                        success: true,
+                        playerToken: currentPlayer.token,
+                        reconnected: true,
+                        gameStatus: data.status
+                    });
                 }
                 return res.status(200).json({ error: "ชื่อนี้ถูกใช้งานในห้องนี้แล้ว กรุณาใช้ชื่ออื่น" });
             }
@@ -208,14 +216,14 @@ export default async function handler(req, res) {
             await update(ref(db, `${roomPath}/players/${playerName}`), {
                 name: playerName,
                 token: assignedToken,
-                status: "waiting",
+                status: data.status === "lobby" ? "waiting" : "playing",
                 role: "",
                 weapons: [],
                 clues: [],
                 hasAccused: false
             });
 
-            return res.status(200).json({ success: true, playerToken: assignedToken });
+            return res.status(200).json({ success: true, playerToken: assignedToken, reconnected: false });
         }
 
         if (action === "getRoom") {
